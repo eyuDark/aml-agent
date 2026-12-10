@@ -49,7 +49,16 @@ export async function openPg(connectionString: string): Promise<Db> {
     if (!Number.isSafeInteger(n)) throw new Error(`BIGINT out of safe range: ${v}`);
     return n;
   });
-  const pool = new pgLib.Pool({ connectionString, max: 5, ssl: { rejectUnauthorized: true } });
+  const pool = new pgLib.Pool({
+    connectionString,
+    max: 5,
+    ssl: { rejectUnauthorized: true },
+    keepAlive: true,
+    idleTimeoutMillis: 30_000, // recycle idle connections before a hosted DB (Neon autosuspend) drops them
+  });
+  // A dropped idle connection emits 'error' on the pool; unhandled, it kills the process. The pool
+  // discards that client and opens a new one on the next query, so logging is enough.
+  pool.on('error', (e) => console.error(`db: idle connection error (recovered): ${e.message}`));
   const fromClient = (c: { query: Pool['query'] }): Omit<Db, 'transaction' | 'close'> => ({
     async query<T>(sql: string, params: unknown[] = []) {
       const res = await c.query(sql, params);
@@ -63,6 +72,7 @@ export async function openPg(connectionString: string): Promise<Db> {
     ...fromClient(pool),
     async transaction<T>(fn: (tx: Db) => Promise<T>) {
       const client = await pool.connect();
+      let broken: Error | undefined;
       try {
         await client.query('BEGIN');
         const tx: Db = { ...fromClient(client as never), transaction: (f) => f(tx), close: async () => {} };
@@ -70,10 +80,11 @@ export async function openPg(connectionString: string): Promise<Db> {
         await client.query('COMMIT');
         return out;
       } catch (e) {
-        await client.query('ROLLBACK');
+        await client.query('ROLLBACK').catch(() => {}); // connection may already be gone
+        broken = e instanceof Error ? e : new Error(String(e));
         throw e;
       } finally {
-        client.release();
+        client.release(broken); // a broken client is destroyed, not returned to the pool
       }
     },
     async close() {
