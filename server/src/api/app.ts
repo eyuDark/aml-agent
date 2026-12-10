@@ -8,8 +8,11 @@ import path from 'node:path';
 import type { Db } from '../db/index.js';
 import type { JobQueue } from '../pipeline/queue.js';
 import { handleCircleWebhook } from '../ingest/circle.js';
+import type { Notifier } from '../notify/telegram.js';
+import { makeNotifier } from '../notify/telegram.js';
 import { createAlertsRouter } from './alerts.js';
 import { createPipelineRouter } from './pipeline.js';
+import { createJobsRouter } from './jobs.js';
 import type { ApiError } from './contract.js';
 
 // server/src/api/app.ts -> server/src/api -> server/src -> server -> <repo root>/web/dist
@@ -23,6 +26,8 @@ export interface AppDeps {
     usdcTokenIds: Set<string>;
     environment: string;
   };
+  /** Defaults to makeNotifier(process.env, db) (real Telegram if configured, else a no-op). */
+  notifier?: Notifier;
 }
 
 export function createApp(deps: AppDeps): Express {
@@ -55,6 +60,7 @@ export function createApp(deps: AppDeps): Express {
 
   app.use(createAlertsRouter(deps.db, deps.queue));
   app.use(createPipelineRouter(deps.db, deps.queue));
+  app.use(createJobsRouter(deps.db, deps.queue, deps.notifier ?? makeNotifier(process.env, deps.db)));
 
   // Unmatched /api/* requests still get a JSON error, never an HTML 404 page.
   app.use('/api', (_req, res) => {

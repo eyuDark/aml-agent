@@ -30,4 +30,17 @@ export const env = {
   get JOBS_SECRET(): string {
     return process.env.JOBS_SECRET ?? '';
   },
+  get TELEGRAM_BOT_TOKEN(): string {
+    return process.env.TELEGRAM_BOT_TOKEN ?? '';
+  },
+  get TELEGRAM_CHAT_ID(): string {
+    return process.env.TELEGRAM_CHAT_ID ?? '';
+  },
+  get PUBLIC_BASE_URL(): string {
+    return process.env.PUBLIC_BASE_URL ?? '';
+  },
+  /** '' (default) or 'local': run the hourly sweep + daily digest timers in-process (see index.ts). */
+  get SCHEDULER(): string {
+    return process.env.SCHEDULER ?? '';
+  },
 };
