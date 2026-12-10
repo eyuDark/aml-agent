@@ -1,10 +1,17 @@
 {
   "name": "aml-agent",
   "private": true,
-  "workspaces": ["server"],
+  "workspaces": [
+    "server",
+    "web"
+  ],
   "scripts": {
     "test": "npm test -w server",
     "generate": "npm run generate -w server",
-    "evaluate": "npm run evaluate -w server"
+    "evaluate": "npm run evaluate -w server",
+    "seed": "npm run seed -w server",
+    "replay": "npm run replay -w server --",
+    "dev": "npm run dev -w server",
+    "build": "npm run build -w web"
   }
 }

@@ -8,7 +8,9 @@
     "typecheck": "tsc --noEmit",
     "generate": "tsx scripts/generate.ts",
     "evaluate": "tsx scripts/evaluate.ts",
-    "migrate": "tsx scripts/migrate.ts"
+    "migrate": "tsx scripts/migrate.ts",
+    "seed": "tsx scripts/seed.ts",
+    "replay": "tsx scripts/replay.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",

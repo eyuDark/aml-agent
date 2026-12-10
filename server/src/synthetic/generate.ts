@@ -151,7 +151,7 @@ export function generateDataset(opts: GenerateOptions = {}): Dataset {
     }
   }
 
-  // ---- Planted: payroll false positives (velocity fires, policy should auto-clear) -------
+  // ---- Planted: payroll false positives (velocity fires; strict payroll@1 keeps them with a human) --
   const payroll: Customer[] = [];
   for (let i = 0; i < 3; i++) {
     const c = addCustomer('salaried', { employer: rng.pick(EMPLOYERS), monthly: 4500 });
@@ -160,10 +160,10 @@ export function generateDataset(opts: GenerateOptions = {}): Dataset {
   }
   labels.push({
     scenario: 'payroll_spike',
-    description: 'Large monthly salary from a known employer followed by rent: a velocity spike with an ordinary explanation.',
+    description: 'Large monthly salary from a known employer followed by rent: a velocity spike with an ordinary explanation. The AI may recommend clear, but strict payroll@1 needs 2 prior paydays and the first flagged payday only has 1, so it goes to a human.',
     customerIds: payroll.map((c) => c.id),
     expectedRules: ['velocity_spike'],
-    expectedOutcome: 'auto_clear',
+    expectedOutcome: 'human_review',
   });
 
   // ---- Planted: structuring then move-out ------------------------------------------------

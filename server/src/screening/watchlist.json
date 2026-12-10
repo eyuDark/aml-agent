@@ -1,0 +1,26 @@
+{
+  "note": "Fictional demo data. Every name/entity below is invented for this take-home project and is not a real sanctions, PEP, or any other watchlist. Do not treat any entry as a real-world designation.",
+  "entries": [
+    { "id": "SYN-001", "name": "Ali Hasan Mohammed", "type": "person", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-002", "name": "Dragan Petrovic Kovac", "type": "person", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-003", "name": "Viktor Yevgenievich Orlov", "type": "person", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-004", "name": "Marguerite Delacroix-Fontaine", "type": "person", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-005", "name": "Rashid Qasim Al-Jabari", "type": "person", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-006", "name": "Nadia Farouk Hussein", "type": "person", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-007", "name": "Klaus Dieter Lindqvist", "type": "person", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-008", "name": "Priya Chandrasekaran Iyer", "type": "person", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-009", "name": "Carlos Eduardo Villanueva", "type": "person", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-010", "name": "Mikhail Alexandrovich Volkov", "type": "person", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-011", "name": "Fatima Zahra Benomar", "type": "person", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-012", "name": "Henrique da Silva Monteiro", "type": "person", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-013", "name": "Oleksandr Ivanovych Tkachenko", "type": "person", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-014", "name": "Dmitri Sergeyevich Volkonsky", "type": "person", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-015", "name": "Zorion Industrial Consultants Ltd", "type": "organization", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-016", "name": "Pelican Bay Maritime Logistics Inc", "type": "organization", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-017", "name": "Nordstrand Freight and Energy AG", "type": "organization", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-018", "name": "Crimson Arc Ventures Group", "type": "organization", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-019", "name": "Silverline Commodities Exchange SA", "type": "organization", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-020", "name": "Thornfield Overseas Trust", "type": "organization", "program": "SYNTHETIC-DEMO" },
+    { "id": "SYN-021", "name": "Blackmoor Resource Partners", "type": "organization", "program": "SYNTHETIC-DEMO" }
+  ]
+}

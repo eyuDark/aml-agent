@@ -4,7 +4,7 @@ import { migrate, openPglite } from '../src/db/index.js';
 describe('database', () => {
   it('applies migrations once and enforces core constraints', async () => {
     const db = await openPglite();
-    expect(await migrate(db)).toEqual(['001_core.sql']);
+    expect(await migrate(db)).toEqual(['001_core.sql', '002_jobs.sql', '003_case_review.sql']);
     expect(await migrate(db)).toEqual([]); // idempotent
 
     await db.query(

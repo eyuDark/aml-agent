@@ -1,6 +1,6 @@
 // Database access behind a tiny interface so the same code runs on Neon (pg) in deployment
 // and on an embedded Postgres (PGlite) locally and in tests.
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import type { Pool } from 'pg';
@@ -17,6 +17,9 @@ export interface Db {
 /** Embedded Postgres. dataDir undefined = in-memory (tests). */
 export async function openPglite(dataDir?: string): Promise<Db> {
   const { PGlite } = await import('@electric-sql/pglite');
+  // bug fix: PGlite's NodeFS does a non-recursive mkdirSync(dataDir), so a fresh checkout with no
+  // .data/ parent dir throws ENOENT. Create the full path first.
+  if (dataDir) await mkdir(dataDir, { recursive: true });
   const pg = dataDir ? new PGlite(dataDir) : new PGlite();
   await pg.waitReady;
   const wrap = (q: { query: typeof pg.query; exec: typeof pg.exec }): Db => ({
