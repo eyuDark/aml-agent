@@ -1,16 +1,19 @@
 // Outbound notifications (Telegram today). Idempotent per `key` via the `notifications` table
 // (004_notifications.sql) so a retried job or a re-run digest never double-sends.
 import type { Db } from '../db/index.js';
+import { logger as makeLogger } from '../lib/log.js';
+
+const tgLog = makeLogger('telegram');
 
 export interface Notifier {
   send(key: string, text: string): Promise<'sent' | 'skipped'>;
 }
 
 /** No token/chat id configured: logs once and reports 'skipped' without ever calling out. */
-export function NoopNotifier(logger: Pick<Console, 'log'> = console): Notifier {
+export function NoopNotifier(logger: Pick<Console, 'log'> = { log: (m: string) => tgLog.warn(m) }): Notifier {
   return {
-    async send(): Promise<'sent' | 'skipped'> {
-      logger.log('telegram not configured; message skipped');
+    async send(key: string): Promise<'sent' | 'skipped'> {
+      logger.log(`telegram not configured; message skipped key=${key}`);
       return 'skipped';
     },
   };
@@ -37,6 +40,7 @@ export function TelegramNotifier(db: Db, token: string, chatId: string, fetchFn:
         `INSERT INTO notifications (key, channel, status, message, sent_at) VALUES ($1, 'telegram', 'sent', $2, now())`,
         [key, text],
       );
+      tgLog.info('message sent', { key });
       return 'sent';
     },
   };

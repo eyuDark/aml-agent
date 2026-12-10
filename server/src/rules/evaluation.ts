@@ -4,6 +4,9 @@ import type { AlertCandidate, RuleId } from '../domain/types.js';
 import type { Dataset } from '../synthetic/generate.js';
 
 export const RULES_IN_ENGINE: RuleId[] = ['structuring', 'velocity_spike', 'rapid_pass_through'];
+/** Every rule that now produces its own candidates somewhere (engine, network/, screening/),
+ *  i.e. no longer a "pending module" placeholder in the evaluation report. */
+export const RULES_IMPLEMENTED: RuleId[] = [...RULES_IN_ENGINE, 'mule_network', 'potential_sanctions_match'];
 
 export interface ScenarioResult {
   scenario: string;
@@ -26,7 +29,7 @@ export interface EvaluationReport {
   falsePositives: { alerts: number; customers: string[]; benignCustomers: number; rate: number };
 }
 
-export function evaluate(ds: Dataset, alerts: AlertCandidate[]): EvaluationReport {
+export function evaluate(ds: Dataset, alerts: AlertCandidate[], implementedRules: RuleId[] = RULES_IN_ENGINE): EvaluationReport {
   const firedBy = new Map<string, Set<RuleId>>();
   for (const a of alerts) {
     const s = firedBy.get(a.customerId) ?? new Set<RuleId>();
@@ -42,7 +45,7 @@ export function evaluate(ds: Dataset, alerts: AlertCandidate[]): EvaluationRepor
     for (const customerId of label.customerIds) {
       if (label.expectedRules.length > 0) flagged.add(customerId);
       const fired = [...(firedBy.get(customerId) ?? [])].sort();
-      const own = label.expectedRules.filter((r) => RULES_IN_ENGINE.includes(r));
+      const own = label.expectedRules.filter((r) => implementedRules.includes(r));
       const missed = own.filter((r) => !fired.includes(r));
       expected += own.length;
       caught += own.length - missed.length;
@@ -52,7 +55,7 @@ export function evaluate(ds: Dataset, alerts: AlertCandidate[]): EvaluationRepor
         expectedRules: label.expectedRules,
         firedRules: fired,
         missed,
-        pendingModules: label.expectedRules.filter((r) => !RULES_IN_ENGINE.includes(r)),
+        pendingModules: label.expectedRules.filter((r) => !implementedRules.includes(r)),
       });
     }
   }

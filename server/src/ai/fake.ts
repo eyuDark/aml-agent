@@ -1,7 +1,10 @@
 // Deterministic, network-free investigator for tests and offline/demo use, plus the factory that
 // picks Gemini vs. Fake based on configuration.
 import type { AiAnalysis, CaseFile, Investigator } from './types.js';
-import { DEFAULT_MODEL, GeminiInvestigator } from './gemini.js';
+import { logger as makeLogger } from '../lib/log.js';
+
+const aiLog = makeLogger('ai');
+import { DEFAULT_MODEL, FALLBACK_MODEL, GeminiInvestigator } from './gemini.js';
 
 function ruleIdOf(ruleVersionId: string): string {
   return ruleVersionId.split('@')[0] ?? ruleVersionId;
@@ -45,12 +48,16 @@ export class FakeInvestigator implements Investigator {
 }
 
 /** Gemini if GEMINI_API_KEY is set, else the deterministic fake. Never logs the key itself. */
-export function makeInvestigator(env: { GEMINI_API_KEY?: string; GEMINI_MODEL?: string }, logger: Pick<Console, 'log'> = console): Investigator {
+export function makeInvestigator(
+  env: { GEMINI_API_KEY?: string; GEMINI_MODEL?: string; GEMINI_FALLBACK_MODEL?: string },
+  logger: Pick<Console, 'log'> = { log: (m: string) => aiLog.info(m) },
+): Investigator {
   if (env.GEMINI_API_KEY) {
     const model = env.GEMINI_MODEL || DEFAULT_MODEL;
-    logger.log(`ai: using GeminiInvestigator (model ${model})`);
-    return new GeminiInvestigator(env.GEMINI_API_KEY, model);
+    const fallback = env.GEMINI_FALLBACK_MODEL || FALLBACK_MODEL;
+    logger.log(`using Gemini model=${model} fallback=${fallback}`);
+    return new GeminiInvestigator(env.GEMINI_API_KEY, model, undefined, undefined, fallback);
   }
-  logger.log('ai: using FakeInvestigator (GEMINI_API_KEY not set)');
+  logger.log('using FakeInvestigator (GEMINI_API_KEY not set) — analyses are labelled model=fake');
   return new FakeInvestigator();
 }

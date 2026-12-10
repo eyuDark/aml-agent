@@ -5,6 +5,7 @@ import { migrate, openDb } from '../src/db/index.js';
 import { hasLiveLock } from '../src/db/lock.js';
 import { InProcessQueue } from '../src/pipeline/in-process.js';
 import { registerWorkers } from '../src/pipeline/workers/index.js';
+import { FakeInvestigator } from '../src/ai/fake.js';
 import { SyntheticWatchlistProvider } from '../src/screening/synthetic.js';
 import { replayTransactions } from '../src/ingest/replay.js';
 import { generateDataset } from '../src/synthetic/generate.js';
@@ -15,17 +16,21 @@ import { loadActiveRuleConfigs } from '../src/db/repo.js';
 // produced by the screen worker (DB/provider lookups), not evaluateAll.
 const ENGINE_RULE_IDS = new Set(['structuring', 'velocity_spike', 'rapid_pass_through']);
 
-function parseArgs(argv: string[]): { mode: 'instant' | 'paced'; rate?: number } {
+function parseArgs(argv: string[]): { mode: 'instant' | 'paced'; rate?: number; ai: 'fake' | 'gemini' } {
   let mode: 'instant' | 'paced' = 'instant';
   let rate: number | undefined;
+  let ai: 'fake' | 'gemini' = 'gemini';
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--mode') mode = argv[++i] as 'instant' | 'paced';
     else if (argv[i] === '--rate') rate = Number(argv[++i]);
+    else if (argv[i] === '--ai') ai = argv[++i] === 'fake' ? 'fake' : 'gemini';
   }
-  return { mode, rate };
+  return { mode, rate, ai };
 }
 
-const { mode, rate } = parseArgs(process.argv.slice(2));
+// --ai fake: the Gemini free tier (~20 requests/day/model) can't investigate a whole replay, so the
+// bulk history uses the deterministic FakeInvestigator; real Gemini runs on live events and re-runs.
+const { mode, rate, ai } = parseArgs(process.argv.slice(2));
 
 if (!env.DATABASE_URL && hasLiveLock()) {
   console.error('Refusing to replay: .data/server.lock names a running server (PGlite is single-process). Stop it first.');
@@ -41,10 +46,19 @@ if (!customerCountRow?.count) {
   process.exit(1);
 }
 
-const queue = new InProcessQueue(db);
-registerWorkers(queue, { screeningProvider: new SyntheticWatchlistProvider() });
+const queue = new InProcessQueue(db, { verboseQueues: ['investigate', 'notify'] }); // show AI + Telegram progress
+registerWorkers(queue, {
+  screeningProvider: new SyntheticWatchlistProvider(),
+  ...(ai === 'fake' ? { investigator: new FakeInvestigator() } : {}),
+});
+if (ai === 'fake') console.log('AI: FakeInvestigator for this replay (--ai fake); the server uses Gemini for live events and re-runs.');
 
 const ds = generateDataset();
+const done = (await db.query<{ done: number }>(`SELECT count(*)::int AS done FROM jobs WHERE queue = 'detect' AND status = 'succeeded'`))[0]?.done ?? 0;
+if (done > 0) {
+  // Replay is idempotent: on an already-replayed DB nothing re-runs (no screening, AI or Telegram).
+  console.warn(`WARNING: this database was already replayed (${done} detect jobs done) — nothing new will run.\n         For a fresh run: npm run demo:reset`);
+}
 console.log(`Replaying ${ds.transactions.length} transactions (${mode} mode)...`);
 const started = performance.now();
 await replayTransactions(db, queue, ds.transactions, { mode, ratePerSec: rate });

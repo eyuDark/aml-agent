@@ -3,6 +3,8 @@
 // never authorises one, never sets a risk score, never changes a rule; sanctions/mule-network
 // alerts always go to a human; any failure here leaves the alert open, never cleared).
 import { buildCaseFile } from '../../ai/case-file.js';
+import { logger } from '../../lib/log.js';
+
 import { validateAnalysis } from '../../ai/validate.js';
 import { saveAnalysis } from '../../ai/store.js';
 import type { AiAnalysis, Investigator } from '../../ai/types.js';
@@ -13,11 +15,14 @@ import { isScreeningClear } from '../../screening/service.js';
 import type { Db } from '../../db/index.js';
 import type { Worker } from '../queue.js';
 
-/** Rules HANDOFF §1 says must always reach a human; no policy or AI output can route around them. */
-const HUMAN_ONLY_RULES = new Set(['potential_sanctions_match', 'mule_network']);
+const caseLog = logger('case');
 
 export interface DecideInput {
-  hasHumanOnlyAlert: boolean;
+  /** mule_network never auto-clears and never merely waits on a human: it always escalates with a
+   *  SAR draft (HANDOFF §1: AI cannot change this). */
+  hasMuleNetworkAlert: boolean;
+  /** potential_sanctions_match always goes to a human; AI/policy can never clear it. */
+  hasSanctionsAlert: boolean;
   validation: { ok: true; analysis: AiAnalysis } | { ok: false; reason: string; analysis?: AiAnalysis };
   payroll: { met: boolean };
 }
@@ -29,8 +34,11 @@ export type Disposition =
 
 /** Pure decision: given what's already known about the case, what disposition follows. No I/O. */
 export function decide(input: DecideInput): Disposition {
-  if (input.hasHumanOnlyAlert) {
-    return { kind: 'human_review', reason: 'sanctions_or_mule_always_human' };
+  if (input.hasMuleNetworkAlert) {
+    return { kind: 'escalated', reason: 'mule_network_always_escalate', wantsSar: true };
+  }
+  if (input.hasSanctionsAlert) {
+    return { kind: 'human_review', reason: 'sanctions_always_human' };
   }
   if (!input.validation.ok) {
     // No valid analysis to draft a SAR from; a human reviews the rejected output.
@@ -54,11 +62,24 @@ async function setAlertsStatus(db: Pick<Db, 'query'>, alertIds: string[], status
   await db.query(`UPDATE alerts SET status = $1 WHERE id IN (${placeholders})`, [status, ...alertIds]);
 }
 
+/** An officer may re-run a case the agent sent to a human, as long as no officer has decided any of
+ *  its alerts yet (e.g. after clearing an older alert that blocked payroll@1). Same gates apply. */
+async function awaitingHuman(db: Pick<Db, 'query'>, caseId: string): Promise<boolean> {
+  const rows = await db.query<{ ok: boolean }>(
+    `SELECT c.disposition = 'human_review'
+            AND NOT EXISTS (SELECT 1 FROM case_alerts ca JOIN alerts a ON a.id = ca.alert_id
+                            WHERE ca.case_id = c.id AND a.status NOT IN ('open', 'investigating')) AS ok
+     FROM cases c WHERE c.id = $1`,
+    [caseId],
+  );
+  return rows[0]?.ok === true;
+}
+
 export function makeInvestigateWorker(investigator: Investigator): Worker {
-  return async (payload: { alertId: string }, ctx) => {
+  return async (payload: { alertId: string; recheck?: boolean }, ctx) => {
     const now = new Date();
     const assigned = await assignCase(ctx.db, payload.alertId, now);
-    if (assigned.alreadyDecided) return;
+    if (assigned.alreadyDecided && !(payload.recheck && (await awaitingHuman(ctx.db, assigned.caseId)))) return;
 
     const placeholders = assigned.alertIds.map((_, i) => `$${i + 1}`).join(',');
     const alertRows = await ctx.db.query<{ id: string; rule_version_id: string; customer_id: string }>(
@@ -67,12 +88,16 @@ export function makeInvestigateWorker(investigator: Investigator): Worker {
     );
     const customerId = alertRows[0]!.customer_id;
 
-    // Screening gate: investigate must never run ahead of screening for this customer's history.
-    const screened = await ctx.db.query(
-      `SELECT 1 FROM jobs WHERE queue = 'screen' AND job_key LIKE $1 AND status = 'succeeded'`,
-      [`screen:${customerId}:%`],
-    );
-    if (screened.length === 0) throw new Error('screening pending');
+    // Screening gate: investigate must never run ahead of screening for any customer whose alert
+    // is in this case (a mule_network case can span several members, each on their own detect
+    // chain; this retries, same as the single-customer case, until every one has caught up).
+    for (const cid of new Set(alertRows.map((r) => r.customer_id))) {
+      const screened = await ctx.db.query(
+        `SELECT 1 FROM jobs WHERE queue = 'screen' AND job_key LIKE $1 AND status = 'succeeded'`,
+        [`screen:${cid}:%`],
+      );
+      if (screened.length === 0) throw new Error('screening pending');
+    }
 
     await setAlertsStatus(ctx.db, assigned.alertIds, 'investigating');
 
@@ -99,7 +124,8 @@ export function makeInvestigateWorker(investigator: Investigator): Worker {
         analysisIds.push(id);
       }
 
-      const hasHumanOnlyAlert = alertRows.some((r) => HUMAN_ONLY_RULES.has(r.rule_version_id.split('@')[0]!));
+      const hasMuleNetworkAlert = alertRows.some((r) => r.rule_version_id.split('@')[0] === 'mule_network');
+      const hasSanctionsAlert = alertRows.some((r) => r.rule_version_id.split('@')[0] === 'potential_sanctions_match');
 
       const customer = await loadCustomer(ctx.db, customerId);
       const history = customer ? await loadTransactions(ctx.db, customerId) : [];
@@ -112,6 +138,12 @@ export function makeInvestigateWorker(investigator: Investigator): Worker {
         )
       )[0]!.c;
       const screeningClear = await isScreeningClear(ctx.db, customerId);
+      const clusterRows = await ctx.db.query<{ c: number }>(
+        `SELECT count(*)::int AS c FROM cluster_members cm JOIN network_clusters nc ON nc.id = cm.cluster_id
+         WHERE cm.customer_id = $1 AND nc.status IN ('suspected', 'confirmed')`,
+        [customerId],
+      );
+      const inSuspectedCluster = clusterRows[0]!.c > 0;
       const alertsForPolicy = await Promise.all(
         alertRows.map(async (a) => ({
           ruleId: a.rule_version_id.split('@')[0]!,
@@ -127,11 +159,11 @@ export function makeInvestigateWorker(investigator: Investigator): Worker {
             history,
             otherOpenAlertCount: otherOpen,
             screeningClear,
-            inSuspectedCluster: false, // network clustering lands in M9
+            inSuspectedCluster,
           })
         : { met: false, version: 'payroll@1', reasons: ['customer not found'], evidence: {} };
 
-      const decision = decide({ hasHumanOnlyAlert, validation, payroll: { met: payroll.met } });
+      const decision = decide({ hasMuleNetworkAlert, hasSanctionsAlert, validation, payroll: { met: payroll.met } });
 
       let sarDraft: string | null = null;
       let sarFailed = false;
@@ -187,10 +219,20 @@ export function makeInvestigateWorker(investigator: Investigator): Worker {
         }
       });
       decided = true;
+      caseLog.info(`case ${assigned.caseId} -> ${decision.kind}`, {
+        reason: 'reason' in decision ? decision.reason : 'payroll@1 met + AI clear',
+        alerts: alertRows.length,
+        ai: validation.ok ? validation.analysis.recommendation : `rejected (${validation.reason.slice(0, 80)})`,
+        model: investigator.lastModelUsed ?? investigator.model,
+        sar: sarDraft ? 'drafted' : undefined,
+      });
 
       if (decision.kind !== 'auto_cleared') {
         const kind = decision.kind === 'escalated' ? 'escalated' : 'human_review';
         await ctx.queue.enqueue('notify', { caseId: assigned.caseId, kind }, { key: `notify:${assigned.caseId}:${kind}` });
+      }
+      for (const memberCustomerId of new Set(alertRows.map((r) => r.customer_id))) {
+        await ctx.queue.enqueue('score', { customerId: memberCustomerId }, { key: `score:${memberCustomerId}:${Date.now()}` });
       }
     } catch (e) {
       if (!decided) {

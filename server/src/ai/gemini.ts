@@ -3,12 +3,22 @@
 // NOTE: Google's docs also list a newer `/v1beta/interactions` API; we target the documented
 // `generateContent` endpoint here pending confirmation that `interactions` should replace it.
 import type { AiAnalysis, CaseFile, Investigator } from './types.js';
+import { logger } from '../lib/log.js';
 
-export const DEFAULT_MODEL = 'gemini-3.8-flash'; // current Flash model per Google's model list
+const aiLog = logger('ai');
+
+export const DEFAULT_MODEL = 'gemini-3.5-flash-lite'; // Flash-Lite: the larger free-tier daily quota (Flash is ~20 req/day)
+// Used when the primary model is overloaded (503) or rate-limited (429); verified with structured output.
+export const FALLBACK_MODEL = 'gemini-3.8-flash'; // when Flash-Lite is overloaded (503) or rate-limited
+const RETRY_DELAYS_MS = [2_000, 6_000];
+// A bare 404 with an empty body is observed intermittently from Google on flaky links (the same
+// model answers 200 seconds later), so it is retried; a 404 with an error body is a real "not found".
+const isTransient = (e: unknown) =>
+  e instanceof Error && /Gemini HTTP (429|500|502|503|504)|Gemini HTTP 404: $|aborted|timeout|fetch failed/i.test(e.message);
 
 const TIMEOUT_MS = 30_000;
 const MAX_ERROR_BODY = 200;
-const DEFAULT_MIN_SPACING_MS = 6_000; // ~10 req/min, the Gemini free tier
+const DEFAULT_MIN_SPACING_MS = 12_000; // ≤5 req/min: safe under the strictest free-tier per-minute limit
 
 const endpoint = (model: string) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
@@ -65,6 +75,8 @@ export class GeminiInvestigator implements Investigator {
     model: string = DEFAULT_MODEL,
     minSpacingMs: number = DEFAULT_MIN_SPACING_MS,
     fetchFn: typeof fetch = fetch,
+    private readonly fallbackModel: string = FALLBACK_MODEL,
+    private readonly retryDelaysMs: number[] = RETRY_DELAYS_MS,
   ) {
     this.apiKey = apiKey;
     this.model = model;
@@ -111,14 +123,50 @@ export class GeminiInvestigator implements Investigator {
     });
     await previous;
     try {
-      return await this.callOnce(body);
+      return await this.callWithFallback(body);
     } finally {
       sleep(this.minSpacingMs).then(releaseNext);
     }
   }
 
-  private async callOnce(body: unknown): Promise<string> {
-    const res = await this.fetchFn(endpoint(this.model), {
+  /** Models whose free-tier daily quota ran out in this process; skipped until restart. */
+  private readonly exhaustedModels = new Set<string>();
+
+  /** Model that answered the last call (the fallback when the primary was overloaded). */
+  lastModelUsed: string | undefined;
+
+  private async callWithFallback(body: unknown): Promise<string> {
+    const models = (this.model === this.fallbackModel ? [this.model] : [this.model, this.fallbackModel]).filter(
+      (m) => !this.exhaustedModels.has(m),
+    );
+    if (models.length === 0) throw new Error('Gemini daily quota exhausted on all configured models');
+    let lastError: unknown;
+    for (const model of models) {
+      for (let attempt = 0; attempt <= this.retryDelaysMs.length; attempt++) {
+        try {
+          const text = await this.callOnce(body, model);
+          this.lastModelUsed = model;
+          if (model !== this.model) aiLog.warn('primary model unavailable; answered by fallback', { primary: this.model, fallback: model });
+          return text;
+        } catch (e) {
+          lastError = e;
+          if (e instanceof Error && e.message.startsWith('Gemini daily quota exhausted')) {
+            aiLog.error('daily quota exhausted; skipping this model until restart', { model });
+            break; // try the next model, if any
+          }
+          if (!isTransient(e)) throw e; // bad request/auth: retrying won't help
+          const msg = e instanceof Error ? e.message.slice(0, 120) : String(e);
+          aiLog.warn('gemini call failed (transient)', { model, attempt: attempt + 1, error: msg, next: attempt < this.retryDelaysMs.length ? `retry in ${this.retryDelaysMs[attempt]! / 1000}s` : 'try next model' });
+          if (attempt < this.retryDelaysMs.length) await sleep(this.retryDelaysMs[attempt]!);
+        }
+      }
+    }
+    aiLog.error('gemini unavailable on all models; job will be retried by the queue (alert stays open)');
+    throw lastError; // the queue retries the job later; the alert stays open meanwhile
+  }
+
+  private async callOnce(body: unknown, model: string): Promise<string> {
+    const res = await this.fetchFn(endpoint(model), {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
       body: JSON.stringify(body),
@@ -126,10 +174,17 @@ export class GeminiInvestigator implements Investigator {
     });
     if (!res.ok) {
       const bodyText = await res.text().catch(() => '');
+      if (res.status === 429 && /PerDay/i.test(bodyText)) {
+        // Free tier: ~20 requests/day/model. Retrying can't help until the quota resets, so stop
+        // calling this model for the rest of the process (the alert stays open; the queue dead-letters).
+        this.exhaustedModels.add(model);
+        throw new Error(`Gemini daily quota exhausted for ${model}`);
+      }
       throw new Error(`Gemini HTTP ${res.status}: ${bodyText.slice(0, MAX_ERROR_BODY)}`);
     }
     const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    const parts = (data.candidates?.[0]?.content?.parts ?? []) as { text?: string; thought?: boolean }[];
+    const text = parts.filter((p) => !p.thought).map((p) => p.text ?? '').join('');
     if (!text) throw new Error('Gemini response missing candidates[0].content.parts[0].text');
     return text;
   }

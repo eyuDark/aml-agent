@@ -13,7 +13,13 @@ import { makeNotifier } from '../notify/telegram.js';
 import { createAlertsRouter } from './alerts.js';
 import { createPipelineRouter } from './pipeline.js';
 import { createJobsRouter } from './jobs.js';
+import { createNetworkRouter } from './network.js';
+import { createRulesRouter } from './rules.js';
 import type { ApiError } from './contract.js';
+import { errMsg, logger } from '../lib/log.js';
+
+const http = logger('http');
+const webhookLog = logger('webhook');
 
 // server/src/api/app.ts -> server/src/api -> server/src -> server -> <repo root>/web/dist
 const WEB_DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'web', 'dist');
@@ -33,6 +39,21 @@ export interface AppDeps {
 export function createApp(deps: AppDeps): Express {
   const app = express();
 
+  // Request log: every write, and any failed read. Successful GETs are skipped — the UI polls every 10s.
+  app.use((req, res, next) => {
+    const started = Date.now();
+    res.on('finish', () => {
+      if (!req.path.startsWith('/api/') || req.path === '/api/health') return;
+      if (req.method === 'GET' && res.statusCode < 400) return;
+      const line = `${req.method} ${req.path} -> ${res.statusCode}`;
+      const fields = { took: `${Date.now() - started}ms` };
+      if (res.statusCode >= 500) http.error(line, fields);
+      else if (res.statusCode >= 400) http.warn(line, fields);
+      else http.info(line, fields);
+    });
+    next();
+  });
+
   app.post('/api/webhooks/circle', express.raw({ type: '*/*', limit: '256kb' }), async (req, res) => {
     try {
       const { status, body } = await handleCircleWebhook(
@@ -46,8 +67,15 @@ export function createApp(deps: AppDeps): Express {
         req.body,
         req.headers as Record<string, string | string[] | undefined>,
       );
+      const b = body as Record<string, unknown>;
+      // Reason prefix only (e.g. "unknown customer for address") — no addresses or payload in logs.
+      const outcome = b.ok ? 'processed' : b.duplicate ? 'duplicate (ignored)' : b.ignored ? `ignored: ${String(b.ignored).split(/[:0-9]/)[0]!.trim()}` : String(b.error ?? '');
+      const fields = { status, type: (() => { try { return JSON.parse(req.body.toString('utf8')).notificationType; } catch { return undefined; } })() };
+      if (status >= 400) webhookLog.warn(`circle ${outcome}`, fields);
+      else webhookLog.info(`circle ${outcome}`, fields);
       res.status(status).json(body);
-    } catch {
+    } catch (err) {
+      webhookLog.error('circle delivery failed (Circle will retry)', { error: errMsg(err) }); // server log only
       res.status(500).json({ error: 'internal error' }); // never leak internals
     }
   });
@@ -61,6 +89,8 @@ export function createApp(deps: AppDeps): Express {
   app.use(createAlertsRouter(deps.db, deps.queue));
   app.use(createPipelineRouter(deps.db, deps.queue));
   app.use(createJobsRouter(deps.db, deps.queue, deps.notifier ?? makeNotifier(process.env, deps.db)));
+  app.use(createNetworkRouter(deps.db));
+  app.use(createRulesRouter(deps.db));
 
   // Unmatched /api/* requests still get a JSON error, never an HTML 404 page.
   app.use('/api', (_req, res) => {
@@ -75,7 +105,8 @@ export function createApp(deps: AppDeps): Express {
   }
 
   // Safety net: never leak internals for anything thrown/rejected by a route above.
-  app.use((_err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  app.use((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    http.error(`${req.method} ${req.path} threw`, { error: errMsg(err) }); // server log only
     res.status(500).json({ error: 'internal error' } satisfies ApiError);
   });
 

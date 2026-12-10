@@ -7,6 +7,7 @@ import type { Db } from './index.js';
 import { insertCustomerIdentifiers, insertCustomers, insertRuleVersions } from './repo.js';
 import { DEFAULT_RULE_CONFIGS } from '../rules/config.js';
 import { POTENTIAL_MATCH_THRESHOLD } from '../screening/provider.js';
+import { DEFAULT_MULE_POLICY } from '../network/detect.js';
 import { generateDataset } from '../synthetic/generate.js';
 import { toMinor, type Customer } from '../domain/types.js';
 
@@ -45,6 +46,13 @@ export async function seedDatabase(db: Db): Promise<SeedResult> {
     `INSERT INTO rule_versions (id, rule_id, version, config, active, approved_by) VALUES ($1,$2,$3,$4,true,$5)
      ON CONFLICT (id) DO NOTHING`,
     ['potential_sanctions_match@1', 'potential_sanctions_match', 1, JSON.stringify({ threshold: POTENTIAL_MATCH_THRESHOLD, provider: 'synthetic-watchlist' }), 'seed'],
+  );
+
+  // Not an engine rule either (network/, not rules/); same direct-seed pattern as sanctions above.
+  await db.query(
+    `INSERT INTO rule_versions (id, rule_id, version, config, active, approved_by) VALUES ($1,$2,$3,$4,true,$5)
+     ON CONFLICT (id) DO NOTHING`,
+    ['mule_network@1', 'mule_network', 1, JSON.stringify(DEFAULT_MULE_POLICY), 'seed'],
   );
 
   const live = liveDemoCustomers();

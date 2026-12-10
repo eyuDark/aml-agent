@@ -1,14 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type AlertFilters } from '../api.js';
 import type { AlertListItem, Severity } from '../../../server/src/api/contract.js';
-import { formatDateTime, formatSla, humanize } from '../format.js';
+import { formatRelative, formatSla, humanize, RULES, ruleInfo } from '../format.js';
 
 const STATUS_OPTIONS = ['open', 'investigating', 'escalated'] as const;
 const SEVERITY_OPTIONS: Severity[] = ['high', 'medium', 'low'];
+const SEVERITY_WEIGHT: Record<Severity, number> = { high: 3, medium: 2, low: 1 };
 const REFRESH_MS = 10000;
+const SKELETON_ROWS = 6;
 
 function goToAlert(id: string) {
   window.location.hash = `#/alerts/${id}`;
+}
+
+function formatClock(d: Date): string {
+  return d.toLocaleTimeString([], { hour12: false });
 }
 
 export default function QueuePage() {
@@ -18,6 +24,9 @@ export default function QueuePage() {
   const [rule, setRule] = useState('');
   const [severity, setSeverity] = useState('');
   const [needsOfficerOnly, setNeedsOfficerOnly] = useState(false);
+  const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null);
+  const [focusedIndex, setFocusedIndex] = useState(0);
+  const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
 
   const load = useCallback(() => {
     const filters: AlertFilters = { status: statusFilter, rule: rule.trim() || undefined, severity: severity || undefined };
@@ -26,6 +35,7 @@ export default function QueuePage() {
       .then((data) => {
         setAlerts(data);
         setError(null);
+        setLastRefreshed(new Date());
       })
       .catch((e: Error) => setError(e.message));
   }, [statusFilter, rule, severity]);
@@ -45,10 +55,42 @@ export default function QueuePage() {
   // filter the already-fetched page client-side instead of sending it to the server.
   const visibleAlerts = needsOfficerOnly ? (alerts ?? []).filter((a) => a.disposition === 'human_review') : (alerts ?? []);
 
+  function onTableKeyDown(e: React.KeyboardEvent) {
+    if (visibleAlerts.length === 0) return;
+    if (e.key === 'j' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      setFocusedIndex((i) => {
+        const next = Math.min(i + 1, visibleAlerts.length - 1);
+        rowRefs.current[next]?.focus();
+        return next;
+      });
+    } else if (e.key === 'k' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setFocusedIndex((i) => {
+        const next = Math.max(i - 1, 0);
+        rowRefs.current[next]?.focus();
+        return next;
+      });
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      const a = visibleAlerts[focusedIndex];
+      if (a) {
+        e.preventDefault();
+        goToAlert(a.id);
+      }
+    }
+  }
+
   return (
     <div>
       <h2>Alert Queue</h2>
-      {error && <p className="error-banner">{error}</p>}
+      {error && (
+        <p className="error-banner">
+          {error}
+          <button type="button" onClick={load}>
+            Retry
+          </button>
+        </p>
+      )}
       <div className="filters">
         <fieldset>
           <legend>Status</legend>
@@ -69,7 +111,14 @@ export default function QueuePage() {
         </label>
         <label className="field-label">
           Rule
-          <input value={rule} onChange={(e) => setRule(e.target.value)} placeholder="rule id" />
+          <select value={rule} onChange={(e) => setRule(e.target.value)}>
+            <option value="">All</option>
+            {Object.entries(RULES).map(([id, r]) => (
+              <option key={id} value={id} title={r.description}>
+                {r.label}
+              </option>
+            ))}
+          </select>
         </label>
         <label className="field-label">
           Severity
@@ -84,10 +133,13 @@ export default function QueuePage() {
         </label>
       </div>
 
+      <p className="queue-meta" aria-live="polite">
+        <span>{visibleAlerts.length} alert{visibleAlerts.length === 1 ? '' : 's'}</span>
+        <span>{lastRefreshed ? `Last refreshed ${formatClock(lastRefreshed)}` : ' '}</span>
+      </p>
+
       {alerts === null ? (
-        <p>Loading…</p>
-      ) : (
-        <table className="data-table queue-table">
+        <table className="data-table">
           <thead>
             <tr>
               <th>Priority</th>
@@ -102,21 +154,57 @@ export default function QueuePage() {
             </tr>
           </thead>
           <tbody>
+            {Array.from({ length: SKELETON_ROWS }).map((_, i) => (
+              <tr key={i} aria-hidden="true">
+                {Array.from({ length: 9 }).map((__, j) => (
+                  <td key={j}>
+                    <span className="skeleton-block" style={{ width: j === 4 ? '90%' : '60%' }} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <table className="data-table" onKeyDown={onTableKeyDown}>
+          <thead>
+            <tr>
+              <th className="num" title="Risk score × severity weight (* = unscored, default 50)">
+                Priority
+              </th>
+              <th>Severity</th>
+              <th>Rule</th>
+              <th>Customer</th>
+              <th>Summary</th>
+              <th>Status</th>
+              <th>Disposition</th>
+              <th>SLA</th>
+              <th>Created</th>
+            </tr>
+          </thead>
+          <tbody>
             {visibleAlerts.length === 0 && (
               <tr>
-                <td colSpan={9}>No alerts match these filters.</td>
+                <td colSpan={9}>
+                  <div className="empty-state">No alerts match these filters.</div>
+                </td>
               </tr>
             )}
-            {visibleAlerts.map((a) => {
+            {visibleAlerts.map((a, i) => {
               const sla = formatSla(a.slaDueAt);
+              const created = formatRelative(a.createdAt);
               return (
                 <tr
                   key={a.id}
+                  ref={(el) => {
+                    rowRefs.current[i] = el;
+                  }}
                   className="clickable-row"
-                  tabIndex={0}
+                  tabIndex={i === focusedIndex ? 0 : -1}
                   role="link"
                   aria-label={`Open case for alert: ${a.summary}`}
                   onClick={() => goToAlert(a.id)}
+                  onFocus={() => setFocusedIndex(i)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
@@ -124,28 +212,42 @@ export default function QueuePage() {
                     }
                   }}
                 >
-                  <td>{a.priority}</td>
+                  <td
+                    className="num"
+                    title={`Priority = risk score (${a.riskScore ?? '50, default when unscored'}) × severity weight (${SEVERITY_WEIGHT[a.severity]})`}
+                  >
+                    <div>{a.priority}</div>
+                    <div className="cell-sub">
+                      {a.riskScore ?? '50*'} × {SEVERITY_WEIGHT[a.severity]}
+                    </div>
+                  </td>
                   <td>
                     <span className={`badge badge-${a.severity}`}>{a.severity}</span>
                   </td>
-                  <td>{a.ruleId}</td>
-                  <td>{a.customerName}</td>
-                  <td>{a.summary}</td>
-                  <td>{humanize(a.status)}</td>
+                  <td className="nowrap" title={ruleInfo(a.ruleId).description}>
+                    {ruleInfo(a.ruleId).label}
+                  </td>
+                  <td className="nowrap">{a.customerName}</td>
+                  <td className="summary-cell" title={a.summary}>
+                    {a.summary}
+                  </td>
+                  <td>
+                    <span className="badge badge-neutral nowrap">{humanize(a.status)}</span>
+                  </td>
                   <td>
                     {a.disposition === 'human_review' ? (
                       <span className="badge badge-needs-officer">Needs officer</span>
                     ) : a.disposition ? (
-                      humanize(a.disposition)
+                      <span className="badge badge-neutral">{humanize(a.disposition)}</span>
                     ) : (
-                      '—'
+                      <span className="muted">—</span>
                     )}
                   </td>
-                  <td className={sla.overdue ? 'sla-overdue' : ''}>
+                  <td className={sla.overdue ? 'nowrap sla-overdue' : 'nowrap'}>
                     {sla.overdue && <span aria-hidden="true">⚠ </span>}
                     {sla.text}
                   </td>
-                  <td>{formatDateTime(a.createdAt)}</td>
+                  <td className="nowrap" title={created.title}>{created.text}</td>
                 </tr>
               );
             })}

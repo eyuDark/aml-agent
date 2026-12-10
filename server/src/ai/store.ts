@@ -6,7 +6,7 @@ import type { AiAnalysis } from './types.js';
 
 export interface SaveAnalysisInput {
   alertId: string;
-  investigator: { model: string; promptVersion: number };
+  investigator: { model: string; lastModelUsed?: string; promptVersion: number };
   /** The validated analysis, or null when rejected (schema failure or an unknown evidence ID). */
   analysis: AiAnalysis | null;
   /** The model's raw response. Accepted for symmetry with Investigator.investigate()'s return
@@ -45,7 +45,7 @@ export async function saveAnalysis(db: Db, input: SaveAnalysisInput): Promise<st
     [
       id,
       input.alertId,
-      input.investigator.model,
+      input.investigator.lastModelUsed ?? input.investigator.model,
       input.investigator.promptVersion,
       fields.narrative,
       JSON.stringify(fields.riskFactors),
@@ -62,7 +62,7 @@ export async function saveAnalysis(db: Db, input: SaveAnalysisInput): Promise<st
     [
       input.alertId,
       JSON.stringify({
-        model: input.investigator.model,
+        model: input.investigator.lastModelUsed ?? input.investigator.model,
         promptVersion: input.investigator.promptVersion,
         validated: input.validated,
         recommendation: fields.recommendation,

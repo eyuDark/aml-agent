@@ -33,6 +33,7 @@ interface AlertRow {
   created_at: Date | string;
   sla_due_at: Date | string;
   evidence: Record<string, unknown>;
+  cluster_id: string | null;
   case_id: string | null;
   disposition: Disposition | null;
   risk_score: number | null;
@@ -42,7 +43,7 @@ interface AlertRow {
 // different WHERE clauses. risk_scores has no rows yet (M9), so riskScore is always null for now.
 const ALERT_SELECT = `
   SELECT a.id, a.customer_id, c.name AS customer_name, a.rule_version_id, a.severity, a.status,
-         a.summary, a.created_at, a.sla_due_at, a.evidence,
+         a.summary, a.created_at, a.sla_due_at, a.evidence, a.cluster_id,
          ca.case_id, cs.disposition, rs.score AS risk_score
   FROM alerts a
   JOIN customers c ON c.id = a.customer_id
@@ -273,7 +274,7 @@ export function createAlertsRouter(db: Db, queue: JobQueue): Router {
     }));
 
     const detail: AlertDetail = {
-      alert: { ...toListItem(row), evidence: row.evidence },
+      alert: { ...toListItem(row), evidence: row.evidence, clusterId: row.cluster_id },
       customer: {
         id: customer.id,
         name: customer.name,
@@ -294,7 +295,11 @@ export function createAlertsRouter(db: Db, queue: JobQueue): Router {
     const alertId = req.params.id!;
     const exists = await db.query('SELECT 1 FROM alerts WHERE id = $1', [alertId]);
     if (exists.length === 0) return res.status(404).json({ error: 'alert not found' } satisfies ApiError);
-    await queue.enqueue('investigate' satisfies QueueName, { alertId }, { key: `investigate:${alertId}:manual:${Date.now()}` });
+    await db.query(
+      `INSERT INTO audit_events (entity, entity_id, actor, action, details) VALUES ('alert', $1, 'officer', 'recheck_requested', $2)`,
+      [alertId, JSON.stringify({})],
+    );
+    await queue.enqueue('investigate' satisfies QueueName, { alertId, recheck: true }, { key: `investigate:${alertId}:manual:${Date.now()}` });
     res.status(202).json({ ok: true });
   });
 

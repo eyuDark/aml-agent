@@ -80,6 +80,18 @@ export async function loadTransactions(db: Db, customerId: string): Promise<Tran
   return rows.map(mapTransaction);
 }
 
+/** Bulk form of loadCustomer, for in-memory batch jobs (backtesting). */
+export async function loadAllCustomers(db: Db): Promise<Customer[]> {
+  const rows = await db.query<CustomerRow>('SELECT * FROM customers');
+  return rows.map(mapCustomer);
+}
+
+/** Bulk form of loadTransactions, for in-memory batch jobs (backtesting). Completed payments only. */
+export async function loadAllCompleteTransactions(db: Db): Promise<Transaction[]> {
+  const rows = await db.query<TransactionRow>(`SELECT * FROM transactions WHERE status = 'complete' ORDER BY occurred_at, id`);
+  return rows.map(mapTransaction);
+}
+
 /** Loads the one active version of every rule the engine evaluates. Never falls back to defaults:
  *  a rule with no active row is a configuration error, not a reason to guess. */
 export async function loadActiveRuleConfigs(db: Db): Promise<RuleConfigs> {

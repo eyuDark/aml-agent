@@ -3,6 +3,7 @@
 // dead-letters after maxAttempts. The `jobs` table (002_jobs.sql) is the source of truth for
 // "has this job been accepted / is it done" and is what recover() replays after a restart.
 import type { Db } from '../db/index.js';
+import { logger } from '../lib/log.js';
 import type { JobQueue, QueueName, Worker, WorkerContext } from './queue.js';
 
 function sleep(ms: number): Promise<void> {
@@ -10,7 +11,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 export class InProcessQueue implements JobQueue {
-  private readonly db: Db;
+  readonly db: Db;
   private readonly maxAttempts: number;
   private readonly baseDelayMs: number;
   private readonly logger: Pick<Console, 'log' | 'error'>;
@@ -23,11 +24,19 @@ export class InProcessQueue implements JobQueue {
   private pending = 0;
   private idleWaiters: Array<() => void> = [];
 
-  constructor(db: Db, opts: { maxAttempts?: number; baseDelayMs?: number; logger?: Pick<Console, 'log' | 'error'> } = {}) {
+  /** Queues whose every job start/finish is logged ('*' = all). Failures and dead-letters are always logged. */
+  private readonly verboseQueues: Set<string>;
+
+  constructor(
+    db: Db,
+    opts: { maxAttempts?: number; baseDelayMs?: number; logger?: Pick<Console, 'log' | 'error'>; verboseQueues?: string[] } = {},
+  ) {
     this.db = db;
     this.maxAttempts = opts.maxAttempts ?? 5;
     this.baseDelayMs = opts.baseDelayMs ?? 500;
-    this.logger = opts.logger ?? console;
+    const L = logger('queue');
+    this.logger = opts.logger ?? { log: (m: string) => L.info(m), error: (m: string) => L.error(m) };
+    this.verboseQueues = new Set(opts.verboseQueues ?? []);
   }
 
   register(queue: QueueName, worker: Worker): void {
@@ -39,7 +48,7 @@ export class InProcessQueue implements JobQueue {
     if (!worker) {
       if (!this.warnedNoWorker.has(queue)) {
         this.warnedNoWorker.add(queue);
-        this.logger.log(`no worker for ${queue}; skipped`);
+        this.logger.log(`no worker registered for queue=${queue}; job skipped`);
       }
       return; // never persisted: nothing would ever pick it up
     }
@@ -106,8 +115,12 @@ export class InProcessQueue implements JobQueue {
 
     for (let tries = 1; ; tries++) {
       await this.db.query(`INSERT INTO job_runs (queue, job_key, attempt, status) VALUES ($1, $2, $3, 'running')`, [queue, key, attempt]);
+      const started = Date.now();
+      const verbose = this.verboseQueues.has(queue) || this.verboseQueues.has('*');
+      if (verbose) this.logger.log(`${queue} start key=${key} attempt=${tries}`);
       try {
         await worker(payload, ctx);
+        if (verbose) this.logger.log(`${queue} ok key=${key} took=${((Date.now() - started) / 1000).toFixed(1)}s`);
         await this.db.query(
           `UPDATE job_runs SET status = 'succeeded', finished_at = now() WHERE queue = $1 AND job_key = $2 AND attempt = $3`,
           [queue, key, attempt],
@@ -120,6 +133,7 @@ export class InProcessQueue implements JobQueue {
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         const dead = tries >= this.maxAttempts;
+        if (!dead) this.logger.log(`${queue} failed key=${key} attempt=${tries}/${this.maxAttempts} retry_in=${(this.baseDelayMs * 2 ** (tries - 1)) / 1000}s error="${message.slice(0, 160)}"`);
         await this.db.query(
           `UPDATE job_runs SET status = $1, error = $2, finished_at = now() WHERE queue = $3 AND job_key = $4 AND attempt = $5`,
           [dead ? 'dead_lettered' : 'failed', message, queue, key, attempt],
@@ -129,7 +143,7 @@ export class InProcessQueue implements JobQueue {
           [dead ? 'dead_lettered' : 'running', attempt, message, queue, key],
         );
         if (dead) {
-          this.logger.error(`job ${queue}/${key} dead-lettered after ${tries} attempts: ${message}`);
+          this.logger.error(`${queue} DEAD-LETTERED key=${key} attempts=${tries} error="${message.slice(0, 200)}" (alert stays open; retry from the Pipeline page)`);
           return;
         }
         await sleep(this.baseDelayMs * 2 ** (tries - 1));
@@ -156,7 +170,7 @@ export class InProcessQueue implements JobQueue {
       if (!worker) {
         if (!this.warnedNoWorker.has(row.queue)) {
           this.warnedNoWorker.add(row.queue);
-          this.logger.log(`no worker for ${row.queue}; skipped`);
+          this.logger.log(`no worker registered for queue=${row.queue}; job skipped`);
         }
         continue;
       }

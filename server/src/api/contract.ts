@@ -76,7 +76,7 @@ export interface AuditEventView {
 
 /** GET /api/alerts/:id */
 export interface AlertDetail {
-  alert: AlertListItem & { evidence: Record<string, unknown> };
+  alert: AlertListItem & { evidence: Record<string, unknown>; clusterId: string | null };
   customer: { id: string; name: string; segment: string; onboardingRisk: Severity; employerName: string | null };
   case: {
     id: string;
@@ -122,4 +122,92 @@ export interface RetryRequest {
 
 export interface ApiError {
   error: string;
+}
+
+// ---- M9: risk score + network ----------------------------------------------------------
+
+/** GET /api/customers/:id/risk */
+export interface RiskView {
+  customerId: string;
+  score: number;
+  weightsVersion: number;
+  updatedAt: string;
+  /** Newest first, limit 50. delta is signed; evidenceRef points at the alert/cluster/case that caused it. */
+  events: { component: string; delta: number; evidenceRef: string | null; createdAt: string }[];
+}
+
+/** POST /api/customers/:id/risk/override — officer sets the score; note mandatory (≥5 chars); audited. */
+export interface RiskOverrideRequest {
+  score: number;
+  note: string;
+}
+
+/** GET /api/clusters/:id — graph for the case view. */
+export interface ClusterView {
+  id: string;
+  status: 'suspected' | 'confirmed' | 'dismissed';
+  policyVersion: number;
+  detectedAt: string;
+  features: Record<string, number | string | boolean>;
+  nodes: { id: string; label: string; kind: 'customer' | 'counterparty'; riskScore: number | null }[];
+  /** kind 'identifier': shared device/phone between customers (label = type); 'payment': summed amount in the window. */
+  edges: { source: string; target: string; kind: 'identifier' | 'payment'; label: string; amountMinor?: number }[];
+}
+
+/** POST /api/clusters/:id/decision — note mandatory (≥5 chars); audited. dismiss stops re-alerting until behaviour changes. */
+export interface ClusterDecisionRequest {
+  action: 'confirm' | 'dismiss';
+  note: string;
+}
+
+// ---- M10: rule performance + backtesting ------------------------------------------------
+
+/** GET /api/rules — one row per rule in the engine, with its active version and history. */
+export interface RuleView {
+  ruleId: 'structuring' | 'velocity_spike' | 'rapid_pass_through';
+  active: { id: string; version: number; config: Record<string, number>; approvedBy: string; approvedAt: string };
+  history: { id: string; version: number; approvedBy: string; approvedAt: string; active: boolean }[];
+}
+
+/** GET /api/rules/performance — per rule version. Rates are 0..1 of `alerts`. */
+export interface RulePerformance {
+  ruleVersionId: string;
+  ruleId: string;
+  alerts: number;
+  open: number;
+  escalated: number;
+  autoCleared: number;
+  officerCleared: number;
+  /** Alerts on customers in a planted suspicious scenario ÷ all alerts (synthetic labels); null if no labelled data. */
+  labelledPrecision: number | null;
+}
+
+/** POST /api/rules/:ruleId/backtests — body: proposed config (validated with the rule's schema). */
+export interface BacktestRequest {
+  config: Record<string, number>;
+}
+
+export interface BacktestResult {
+  id: string;
+  ruleId: string;
+  baseVersionId: string;
+  proposedConfig: Record<string, number>;
+  windowFrom: string;
+  windowTo: string;
+  liveAlerts: number;
+  proposedAlerts: number;
+  /** Version-agnostic keys `rule:customer:anchorTx`. */
+  added: { key: string; customerId: string }[];
+  removed: { key: string; customerId: string; benign: boolean }[];
+  /** Removed alerts on customers with no planted suspicious scenario. */
+  falsePositivesAvoided: number;
+  /** Planted scenarios expecting this rule that no longer fire for a customer. */
+  newlyMissed: { scenario: string; customerId: string }[];
+  createdAt: string;
+}
+
+/** POST /api/rules/:ruleId/versions — approve a backtest into a new active version. Note ≥5 chars; audited. */
+export interface ApproveVersionRequest {
+  backtestId: string;
+  note: string;
 }

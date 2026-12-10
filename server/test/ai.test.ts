@@ -218,11 +218,24 @@ describe('GeminiInvestigator', () => {
     expect(raw).toEqual(validRaw);
   });
 
+  it('falls back to the fallback model when the primary is overloaded (503)', async () => {
+    const calls: string[] = [];
+    const fakeFetch = (async (url: string | URL | Request) => {
+      calls.push(String(url));
+      if (String(url).includes(DEFAULT_MODEL)) return new Response('{"error":{"status":"UNAVAILABLE"}}', { status: 503 });
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] }), { status: 200 });
+    }) as typeof fetch;
+    const inv = new GeminiInvestigator('secret-key', DEFAULT_MODEL, 1, fakeFetch, 'fallback-model', []);
+    await inv.investigate({ caseId: 'c', customerId: 'u', evidenceIds: [] });
+    expect(inv.lastModelUsed).toBe('fallback-model');
+    expect(calls.filter((u) => u.includes(DEFAULT_MODEL))).toHaveLength(1);
+  });
+
   it('on a 429, throws without leaking the key', async () => {
     const fakeFetch = (async () => {
       return { ok: false, status: 429, text: async () => 'x'.repeat(500) } as Response;
     }) as typeof fetch;
-    const inv = new GeminiInvestigator('secret-key', DEFAULT_MODEL, 1, fakeFetch);
+    const inv = new GeminiInvestigator('secret-key', DEFAULT_MODEL, 1, fakeFetch, undefined, []);
     await expect(inv.investigate(caseFile)).rejects.toThrow(/Gemini HTTP 429/);
     try {
       await inv.investigate(caseFile);

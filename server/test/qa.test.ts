@@ -555,7 +555,8 @@ describe('upsertAlert: edge cases', () => {
     const result = await upsertAlert(db, queue, candidate);
     expect(result.created).toBe(true);
     expect(result.attached).toEqual([]);
-    expect(queue.calls).toHaveLength(1); // Investigation still enqueued
+    expect(queue.calls).toHaveLength(2); // investigate, and a risk recompute
+    expect(queue.calls.map((c) => c.queue)).toEqual(['investigate', 'score']);
     await db.close();
   });
 

@@ -12,6 +12,8 @@
     "seed": "npm run seed -w server",
     "replay": "npm run replay -w server --",
     "dev": "npm run dev -w server",
-    "build": "npm run build -w web"
+    "build": "npm run build -w web",
+    "demo:reset": "rm -rf server/.data && npm run seed && npm run replay -- --mode instant --ai fake",
+    "demo:reset:gemini": "rm -rf server/.data && npm run seed && npm run replay -- --mode instant --ai gemini"
   }
 }

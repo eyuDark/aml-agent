@@ -32,11 +32,11 @@ export async function upsertAlert(
 
   const result = await db.transaction(async (tx) => {
     const inserted = await tx.query<{ id: string }>(
-      `INSERT INTO alerts (id, dedupe_key, customer_id, rule_version_id, severity, status, summary, evidence, sla_due_at)
-       VALUES ($1, $2, $3, $4, $5, 'open', $6, $7, $8)
+      `INSERT INTO alerts (id, dedupe_key, customer_id, cluster_id, rule_version_id, severity, status, summary, evidence, sla_due_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 'open', $7, $8, $9)
        ON CONFLICT (dedupe_key) DO NOTHING
        RETURNING id`,
-      [id, c.dedupeKey, c.customerId, ruleVersionId, c.severity, c.summary, JSON.stringify(c.evidence), slaDueAt.toISOString()],
+      [id, c.dedupeKey, c.customerId, c.clusterId ?? null, ruleVersionId, c.severity, c.summary, JSON.stringify(c.evidence), slaDueAt.toISOString()],
     );
     const created = inserted.length > 0;
     const finalAlertId = created
@@ -72,6 +72,9 @@ export async function upsertAlert(
 
   if (result.created) {
     await queue.enqueue('investigate', { alertId: result.alertId }, { key: `investigate:${result.alertId}` });
+  }
+  if (result.created || result.attached.length > 0) {
+    await queue.enqueue('score', { customerId: c.customerId }, { key: `score:${c.customerId}:${Date.now()}` });
   }
   return result;
 }

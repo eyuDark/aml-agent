@@ -6,6 +6,15 @@ import type {
   PipelineHealth,
   RetryRequest,
   ApiError,
+  RiskView,
+  RiskOverrideRequest,
+  ClusterView,
+  ClusterDecisionRequest,
+  RuleView,
+  RulePerformance,
+  BacktestRequest,
+  BacktestResult,
+  ApproveVersionRequest,
 } from '../../server/src/api/contract.js';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -21,7 +30,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // body wasn't JSON; keep statusText
     }
-    throw new Error(message);
+    const err = new Error(message) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -53,4 +64,17 @@ export const api = {
   pipelineHealth: () => request<PipelineHealth>('/api/pipeline/health'),
   pipelineRetry: (body: RetryRequest) =>
     request<unknown>('/api/pipeline/retry', { method: 'POST', body: JSON.stringify(body) }),
+  getRisk: (customerId: string) => request<RiskView>(`/api/customers/${customerId}/risk`),
+  overrideRisk: (customerId: string, body: RiskOverrideRequest) =>
+    request<unknown>(`/api/customers/${customerId}/risk/override`, { method: 'POST', body: JSON.stringify(body) }),
+  getCluster: (clusterId: string) => request<ClusterView>(`/api/clusters/${clusterId}`),
+  decideCluster: (clusterId: string, body: ClusterDecisionRequest) =>
+    request<unknown>(`/api/clusters/${clusterId}/decision`, { method: 'POST', body: JSON.stringify(body) }),
+  getRules: () => request<RuleView[]>('/api/rules'),
+  getRulePerformance: () => request<RulePerformance[]>('/api/rules/performance'),
+  runBacktest: (ruleId: string, body: BacktestRequest) =>
+    request<BacktestResult>(`/api/rules/${ruleId}/backtests`, { method: 'POST', body: JSON.stringify(body) }),
+  getBacktests: (ruleId: string) => request<BacktestResult[]>(`/api/rules/${ruleId}/backtests`),
+  approveVersion: (ruleId: string, body: ApproveVersionRequest) =>
+    request<unknown>(`/api/rules/${ruleId}/versions`, { method: 'POST', body: JSON.stringify(body) }),
 };

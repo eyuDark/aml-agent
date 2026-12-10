@@ -247,7 +247,10 @@ describe('upsertAlert', () => {
     expect(audits).toHaveLength(1);
     expect(audits[0]!.action).toBe('alert_created');
 
-    expect(calls).toEqual([{ queue: 'investigate', payload: { alertId: result.alertId }, key: `investigate:${result.alertId}` }]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toEqual({ queue: 'investigate', payload: { alertId: result.alertId }, key: `investigate:${result.alertId}` });
+    expect(calls[1]!.queue).toBe('score'); // a new alert also triggers a risk recompute
+    expect(calls[1]!.payload).toEqual({ customerId: 'c1' });
     await db.close();
   });
 
@@ -284,7 +287,8 @@ describe('upsertAlert', () => {
 
     const audits = await db.query<{ action: string }>('SELECT action FROM audit_events WHERE entity_id = $1 ORDER BY id', [first.alertId]);
     expect(audits.map((a) => a.action)).toEqual(['alert_created', 'alert_transactions_attached']);
-    expect(calls).toHaveLength(0); // investigate only enqueued on creation
+    expect(calls).toHaveLength(1); // investigate only enqueued on creation; score enqueued on attach too
+    expect(calls[0]!.queue).toBe('score');
     await db.close();
   });
 

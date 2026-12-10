@@ -19,6 +19,9 @@ export const detectWorker: Worker = async (payload: DetectPayload, ctx) => {
   const mine = history.filter((t) => !payload.asOf || t.occurredAt <= payload.asOf);
   const lastTxId = mine.at(-1)?.id ?? 'none';
   await ctx.queue.enqueue('screen', { customerId: customer.id }, { key: `screen:${customer.id}:${lastTxId}` });
+  // Network detection also needs this customer's own history settled first; chained right after
+  // screen for the same reason screen is chained before this run's own investigate jobs below.
+  await ctx.queue.enqueue('network', { customerId: customer.id }, { key: `network:${customer.id}:${lastTxId}` });
 
   for (const candidate of candidates) {
     await upsertAlert(ctx.db, ctx.queue, candidate);

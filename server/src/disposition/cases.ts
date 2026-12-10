@@ -16,14 +16,17 @@ function makeCaseId(alertId: string): string {
 
 export async function assignCase(db: Db, alertId: string, now: Date = new Date()): Promise<AssignCaseResult> {
   return db.transaction(async (tx) => {
-    const alertRows = await tx.query<{ customer_id: string }>('SELECT customer_id FROM alerts WHERE id = $1', [alertId]);
+    const alertRows = await tx.query<{ customer_id: string; cluster_id: string | null }>(
+      'SELECT customer_id, cluster_id FROM alerts WHERE id = $1',
+      [alertId],
+    );
     const alert = alertRows[0];
     if (!alert) throw new Error(`assignCase: alert not found: ${alertId}`);
 
-    // Serializes concurrent assignCase calls for the same customer (e.g. two sibling alerts'
-    // investigate jobs), so they can't each read "no case yet" and create two separate cases.
+    // Serializes concurrent assignCase calls for the same customer, or (for a mule_network alert)
+    // the same cluster, e.g. sibling members' investigate jobs racing to open the ring's one case.
     // Held for the transaction; released on commit/rollback. Verified supported on PGlite.
-    await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [alert.customer_id]);
+    await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [alert.cluster_id ?? alert.customer_id]);
 
     // Re-read after the lock: a concurrent caller may have just claimed this alert into its case.
     const existing = await tx.query<{ case_id: string }>('SELECT case_id FROM case_alerts WHERE alert_id = $1', [alertId]);
@@ -50,14 +53,23 @@ export async function assignCase(db: Db, alertId: string, now: Date = new Date()
 
     const windowStart = new Date(anchorTime.getTime() - 72 * 3_600_000).toISOString();
     const windowEnd = new Date(anchorTime.getTime() + 72 * 3_600_000).toISOString();
-    const siblings = await tx.query<{ id: string }>(
-      `SELECT a.id FROM alerts a
-       LEFT JOIN case_alerts ca ON ca.alert_id = a.id
-       WHERE a.customer_id = $1 AND a.status = 'open' AND ca.alert_id IS NULL
-         AND (SELECT MAX(tr.occurred_at) FROM alert_transactions att JOIN transactions tr ON tr.id = att.transaction_id WHERE att.alert_id = a.id)
-             BETWEEN $2 AND $3`,
-      [alert.customer_id, windowStart, windowEnd],
-    );
+    // A mule_network alert groups by its cluster instead: every open, uncased alert on any member
+    // of the ring belongs in the same case, regardless of customer or timing.
+    const siblings = alert.cluster_id
+      ? await tx.query<{ id: string }>(
+          `SELECT a.id FROM alerts a
+           LEFT JOIN case_alerts ca ON ca.alert_id = a.id
+           WHERE a.cluster_id = $1 AND a.status = 'open' AND ca.alert_id IS NULL`,
+          [alert.cluster_id],
+        )
+      : await tx.query<{ id: string }>(
+          `SELECT a.id FROM alerts a
+           LEFT JOIN case_alerts ca ON ca.alert_id = a.id
+           WHERE a.customer_id = $1 AND a.status = 'open' AND ca.alert_id IS NULL
+             AND (SELECT MAX(tr.occurred_at) FROM alert_transactions att JOIN transactions tr ON tr.id = att.transaction_id WHERE att.alert_id = a.id)
+                 BETWEEN $2 AND $3`,
+          [alert.customer_id, windowStart, windowEnd],
+        );
     // ON CONFLICT (alert_id): the unique index (003 migration) means an alert already claimed by
     // another case (a race the advisory lock should already rule out, but belt-and-braces) is
     // silently skipped rather than double-claimed; alertIds reflects only what this call actually got.

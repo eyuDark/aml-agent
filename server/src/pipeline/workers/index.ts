@@ -8,7 +8,9 @@ import type { Notifier } from '../../notify/telegram.js';
 import { makeNotifier } from '../../notify/telegram.js';
 import { detectWorker } from './detect.js';
 import { makeScreenWorker } from './screen.js';
+import { networkWorker } from './network.js';
 import { makeInvestigateWorker } from './investigate.js';
+import { scoreWorker } from './score.js';
 import { makeNotifyWorker } from './notify.js';
 
 export interface RegisterWorkersOptions {
@@ -26,6 +28,8 @@ export interface RegisterWorkersOptions {
 export function registerWorkers(q: InProcessQueue, opts: RegisterWorkersOptions = {}): void {
   q.register('detect', detectWorker);
   q.register('screen', makeScreenWorker(opts.screeningProvider ?? new SyntheticWatchlistProvider()));
+  q.register('network', networkWorker);
   q.register('investigate', makeInvestigateWorker(opts.investigator ?? makeInvestigator(process.env)));
-  q.register('notify', makeNotifyWorker(opts.notifier ?? makeNotifier(process.env, opts.db)));
+  q.register('score', scoreWorker);
+  q.register('notify', makeNotifyWorker(opts.notifier ?? makeNotifier(process.env, opts.db ?? q.db)));
 }

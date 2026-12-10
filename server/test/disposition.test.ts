@@ -129,29 +129,60 @@ function fakeAnalysis(recommendation: AiAnalysis['recommendation']): AiAnalysis 
 }
 
 describe('decide', () => {
-  it('a sanctions/mule alert always routes to a human, even if AI says clear and policy is met', () => {
-    const d = decide({ hasHumanOnlyAlert: true, validation: { ok: true, analysis: fakeAnalysis('clear') }, payroll: { met: true } });
+  it('a sanctions alert always routes to a human, even if AI says clear and policy is met', () => {
+    const d = decide({
+      hasMuleNetworkAlert: false,
+      hasSanctionsAlert: true,
+      validation: { ok: true, analysis: fakeAnalysis('clear') },
+      payroll: { met: true },
+    });
     expect(d.kind).toBe('human_review');
   });
 
+  it('a mule_network alert always escalates with a SAR draft, even if AI says clear and policy is met', () => {
+    const d = decide({
+      hasMuleNetworkAlert: true,
+      hasSanctionsAlert: false,
+      validation: { ok: true, analysis: fakeAnalysis('clear') },
+      payroll: { met: true },
+    });
+    expect(d.kind).toBe('escalated');
+    if (d.kind === 'escalated') expect(d.wantsSar).toBe(true);
+  });
+
   it('payroll met + AI escalate -> escalated (AI can block a clearance the policy would allow)', () => {
-    const d = decide({ hasHumanOnlyAlert: false, validation: { ok: true, analysis: fakeAnalysis('escalate') }, payroll: { met: true } });
+    const d = decide({
+      hasMuleNetworkAlert: false,
+      hasSanctionsAlert: false,
+      validation: { ok: true, analysis: fakeAnalysis('escalate') },
+      payroll: { met: true },
+    });
     expect(d.kind).toBe('escalated');
   });
 
   it('payroll met + AI clear -> auto_cleared', () => {
-    const d = decide({ hasHumanOnlyAlert: false, validation: { ok: true, analysis: fakeAnalysis('clear') }, payroll: { met: true } });
+    const d = decide({
+      hasMuleNetworkAlert: false,
+      hasSanctionsAlert: false,
+      validation: { ok: true, analysis: fakeAnalysis('clear') },
+      payroll: { met: true },
+    });
     expect(d.kind).toBe('auto_cleared');
   });
 
   it('invalid AI output -> escalated', () => {
-    const d = decide({ hasHumanOnlyAlert: false, validation: { ok: false, reason: 'bad shape' }, payroll: { met: true } });
+    const d = decide({ hasMuleNetworkAlert: false, hasSanctionsAlert: false, validation: { ok: false, reason: 'bad shape' }, payroll: { met: true } });
     expect(d.kind).toBe('escalated');
     if (d.kind === 'escalated') expect(d.reason).toBe('ai_output_rejected');
   });
 
   it('AI clear but policy not met -> human_review', () => {
-    const d = decide({ hasHumanOnlyAlert: false, validation: { ok: true, analysis: fakeAnalysis('clear') }, payroll: { met: false } });
+    const d = decide({
+      hasMuleNetworkAlert: false,
+      hasSanctionsAlert: false,
+      validation: { ok: true, analysis: fakeAnalysis('clear') },
+      payroll: { met: false },
+    });
     expect(d.kind).toBe('human_review');
   });
 });
@@ -377,6 +408,52 @@ describe('full replay dispositions', () => {
     );
     expect(wrongfulAutoClears).toHaveLength(0);
 
+    await db.close();
+  }, 120_000);
+});
+
+describe('officer recheck (payroll@1 demo path)', () => {
+  it('after the officer clears the older payday alert, a recheck auto-clears the newer one', async () => {
+    const db = await freshDb();
+    await seedDatabase(db);
+    const q = new InProcessQueue(db, { baseDelayMs: 1 });
+    registerWorkers(q, { investigator: new FakeInvestigator() });
+    await replayTransactions(db, q, ds.transactions.filter((t) => t.customerId === 'cus_043'), { mode: 'instant' });
+    await q.drain();
+
+    // Oldest first, by the latest transaction each alert covers.
+    const alerts = await db.query<{ id: string; case_id: string }>(
+      `SELECT a.id, ca.case_id FROM alerts a JOIN case_alerts ca ON ca.alert_id = a.id
+       JOIN alert_transactions at ON at.alert_id = a.id JOIN transactions t ON t.id = at.transaction_id
+       WHERE a.customer_id = 'cus_043' GROUP BY a.id, ca.case_id ORDER BY max(t.occurred_at)`,
+    );
+    expect(alerts).toHaveLength(2);
+    const [older, newer] = alerts as [{ id: string; case_id: string }, { id: string; case_id: string }];
+    const disposition = async (caseId: string) =>
+      (await db.query<{ disposition: string }>('SELECT disposition FROM cases WHERE id = $1', [caseId]))[0]!.disposition;
+    expect(await disposition(newer.case_id)).toBe('human_review');
+
+    // Recheck while the older alert is still open: still blocked.
+    await q.enqueue('investigate', { alertId: newer.id, recheck: true }, { key: 'recheck-1' });
+    await q.drain();
+    expect(await disposition(newer.case_id)).toBe('human_review');
+
+    // A plain (non-recheck) investigate never reopens a decided case.
+    await db.query(`UPDATE alerts SET status = 'cleared' WHERE id = $1`, [older.id]); // officer clear
+    await q.enqueue('investigate', { alertId: newer.id }, { key: 'plain' });
+    await q.drain();
+    expect(await disposition(newer.case_id)).toBe('human_review');
+
+    await q.enqueue('investigate', { alertId: newer.id, recheck: true }, { key: 'recheck-2' });
+    await q.drain();
+    expect(await disposition(newer.case_id)).toBe('auto_cleared');
+    const status = await db.query<{ status: string }>('SELECT status FROM alerts WHERE id = $1', [newer.id]);
+    expect(status[0]!.status).toBe('cleared');
+
+    // Once decided by the agent, a further recheck is a no-op (only human_review cases re-run).
+    await q.enqueue('investigate', { alertId: newer.id, recheck: true }, { key: 'recheck-3' });
+    await q.drain();
+    expect(await disposition(newer.case_id)).toBe('auto_cleared');
     await db.close();
   }, 120_000);
 });

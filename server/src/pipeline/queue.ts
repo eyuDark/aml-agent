@@ -23,3 +23,11 @@ export interface DetectPayload {
 export interface ScreenPayload {
   customerId: string;
 }
+
+export interface NetworkPayload {
+  customerId: string;
+}
+
+export interface ScorePayload {
+  customerId: string;
+}

@@ -57,6 +57,8 @@ export interface AlertCandidate {
   severity: Severity;
   /** Deterministic key so re-running a rule never duplicates an alert. */
   dedupeKey: string;
+  /** Set when this alert is a mule_network candidate tying a customer to a detected ring. */
+  clusterId?: string;
   transactionIds: string[];
   summary: string;
   /** Rule-specific numbers that justify the alert; shown in the case view and given to the AI. */

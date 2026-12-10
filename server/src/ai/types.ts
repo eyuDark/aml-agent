@@ -24,6 +24,8 @@ export interface CaseFile {
 
 export interface Investigator {
   model: string;
+  /** Model that actually answered the last call, if different from `model` (e.g. a fallback). */
+  lastModelUsed?: string;
   promptVersion: number;
   /** Returns the model's raw JSON; the caller validates it with validateAnalysis(). Throws on transport/API failure. */
   investigate(caseFile: CaseFile): Promise<unknown>;
