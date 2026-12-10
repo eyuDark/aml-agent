@@ -14,6 +14,10 @@
     "dev": "npm run dev -w server",
     "build": "npm run build -w web",
     "demo:reset": "rm -rf server/.data && npm run seed && npm run replay -- --mode instant --ai fake",
-    "demo:reset:gemini": "rm -rf server/.data && npm run seed && npm run replay -- --mode instant --ai gemini"
+    "demo:reset:gemini": "rm -rf server/.data && npm run seed && npm run replay -- --mode instant --ai gemini",
+    "start": "npm start -w server"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

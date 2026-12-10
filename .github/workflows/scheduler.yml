@@ -1,0 +1,28 @@
+# Proactive jobs on a free scheduler (stands in for Cloud Scheduler, which needs GCP billing).
+# Repo secrets: APP_URL (e.g. https://aml-agent.onrender.com) and JOBS_SECRET.
+name: scheduler
+on:
+  schedule:
+    - cron: "0 * * * *"   # hourly sweep: SLA ageing, dead-letter retries, detect reconciliation
+    - cron: "0 5 * * *"   # 05:00 UTC = 08:00 Africa/Addis_Ababa daily digest
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "sweep or digest"
+        default: sweep
+jobs:
+  call:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pick job
+        id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then echo "job=${{ inputs.job }}" >> "$GITHUB_OUTPUT";
+          elif [ "${{ github.event.schedule }}" = "0 5 * * *" ]; then echo "job=digest" >> "$GITHUB_OUTPUT";
+          else echo "job=sweep" >> "$GITHUB_OUTPUT"; fi
+      - name: Call the agent
+        # --retry covers Render's free-tier cold start (~1 min after 15 min idle).
+        run: |
+          curl -fsS --retry 5 --retry-delay 20 --retry-all-errors --max-time 120 \
+            -X POST "${{ secrets.APP_URL }}/api/jobs/${{ steps.pick.outputs.job }}" \
+            -H "x-jobs-secret: ${{ secrets.JOBS_SECRET }}"

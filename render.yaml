@@ -1,0 +1,34 @@
+# Render Blueprint: one free web service = API + Circle webhooks + job endpoints + built web UI.
+# Free tier, no card. Database is Neon (DATABASE_URL); the scheduler is .github/workflows/scheduler.yml.
+services:
+  - type: web
+    name: aml-agent
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build -w web
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: CIRCLE_ENVIRONMENT
+        value: testnet
+      # Secrets: set in the Render dashboard (sync: false = never stored in this file).
+      - key: DATABASE_URL
+        sync: false
+      - key: CIRCLE_API_KEY
+        sync: false
+      - key: CIRCLE_ENTITY_SECRET
+        sync: false
+      - key: CIRCLE_USDC_TOKEN_IDS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: JOBS_SECRET
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false

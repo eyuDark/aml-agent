@@ -10,7 +10,8 @@
     "evaluate": "tsx scripts/evaluate.ts",
     "migrate": "tsx scripts/migrate.ts",
     "seed": "tsx scripts/seed.ts",
-    "replay": "tsx scripts/replay.ts"
+    "replay": "tsx scripts/replay.ts",
+    "start": "tsx src/index.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",
