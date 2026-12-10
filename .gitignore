@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+.data/
+server/data/generated/
+recovery/
+*.log

@@ -1,0 +1,17 @@
+{
+  "headers": {
+    "x-circle-signature": "MEYCIQCShPR5CX9r47eJ4CwmSL3fe1mf48gNJ6I3fQsw5+kiTwIhANJ+Vb6qF2gMnaBtWv/bV40r88MhIjEdTuOG9fx3Jq50",
+    "x-circle-key-id": "879dc113-5ca4-4ff7-a6b7-54652083fcf8"
+  },
+  "signatureValid": true,
+  "body": {
+    "subscriptionId": "00000000-0000-0000-0000-000000000000",
+    "notificationId": "00000000-0000-0000-0000-000000000000",
+    "notificationType": "webhooks.test",
+    "notification": {
+      "hello": "world"
+    },
+    "timestamp": "2026-12-09T10:27:13.066023867Z",
+    "version": 2
+  }
+}

@@ -1,0 +1,17 @@
+[
+  {
+    "name": "A",
+    "id": "6a1f0eb3-3bc7-5e4d-94e0-108bb30f9ff9",
+    "address": "0xf8fbfbdf0aa7604aed3f3f647cdad4c6bce75a81"
+  },
+  {
+    "name": "B",
+    "id": "68821633-9431-5dd3-bad4-29f0e0c45d04",
+    "address": "0x4d8f8d15f4e1a3f8ffbc645c1bdd95b2691a087d"
+  },
+  {
+    "name": "C",
+    "id": "9d967e49-e6ba-5eab-9546-baa45cb81f40",
+    "address": "0x736ad433a89c219d4c0faab9bdd6cee02614600d"
+  }
+]

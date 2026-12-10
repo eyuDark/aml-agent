@@ -1,0 +1,35 @@
+{
+  "headers": {
+    "x-circle-signature": "MEUCIQCyqvaeVMRe6BS3BMHRdUTk2xLBl0d9h9cDNNIikWLILwIgHrzJQJaY0mWpchhm2WCW3vlUT8robhxu/MFtNeBdJss=",
+    "x-circle-key-id": "879dc113-5ca4-4ff7-a6b7-54652083fcf8"
+  },
+  "signatureValid": true,
+  "body": {
+    "subscriptionId": "99777ace-79bb-4f22-8396-db4f87e54df2",
+    "notificationId": "dbb3501f-d500-4162-a455-2b6b20740fa8",
+    "notificationType": "transactions.outbound",
+    "notification": {
+      "id": "101d5a10-dbea-5804-9170-1689b98c3fec",
+      "blockchain": "ARC-TESTNET",
+      "walletId": "6a1f0eb3-3bc7-5e4d-94e0-108bb30f9ff9",
+      "tokenId": "ef87c8c3-85de-598a-af50-c5135eecfa74",
+      "sourceAddress": "0xf8fbfbdf0aa7604aed3f3f647cdad4c6bce75a81",
+      "destinationAddress": "0x4d8f8d15f4e1a3f8ffbc645c1bdd95b2691a087d",
+      "amounts": [
+        "5"
+      ],
+      "nftTokenIds": [],
+      "refId": "",
+      "state": "COMPLETE",
+      "errorReason": "",
+      "transactionType": "OUTBOUND",
+      "txHash": "0x386010fc8b0e9fbb60009e78432e17f4d6b3e884e0b882b084bc8d1e2c902f27",
+      "createDate": "2026-12-09T10:27:17Z",
+      "updateDate": "2026-12-09T10:27:19Z",
+      "errorDetails": null,
+      "networkFee": "0.001052425"
+    },
+    "timestamp": "2026-12-09T10:27:19.740077005Z",
+    "version": 2
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "aml-agent",
+  "private": true,
+  "workspaces": ["server"],
+  "scripts": {
+    "test": "npm test -w server",
+    "generate": "npm run generate -w server",
+    "evaluate": "npm run evaluate -w server"
+  }
+}
