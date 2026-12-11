@@ -31,6 +31,7 @@ final call on its own.
 | AI never authorises a clearance — it can only *block* one | `decide()` in `server/src/pipeline/workers/investigate.ts` |
 | Sanctions matches always go to a human | `decide()` — first checks, before the AI result is even looked at |
 | Mule-ring alerts always escalate (with SAR) | `decide()` |
+| Structuring / rapid pass-through always escalate (with SAR) — AI can't downgrade a known typology | `decide()` |
 | Gemini/screening failure → alert stays **open** | worker throws → queue retries → dead-letter; the try/catch reverts alerts to `open` |
 | AI citing an ID not in the case file → rejected → escalated | `validateAnalysis()` in `server/src/ai/validate.ts` |
 | AI never sets a risk score or changes a rule | risk is `risk/score.ts` (pure weights); rules only change via officer-approved backtest (`api/rules.ts`) |
@@ -47,6 +48,9 @@ export function decide(input: DecideInput): Disposition {
   }
   if (input.hasSanctionsAlert) {
     return { kind: 'human_review', reason: 'sanctions_always_human' };
+  }
+  if (input.hasTypologyAlert) {                 // structuring / rapid pass-through
+    return { kind: 'escalated', reason: 'typology_rule_always_escalate', wantsSar: input.validation.ok };
   }
   if (!input.validation.ok) {
     return { kind: 'escalated', reason: 'ai_output_rejected', wantsSar: false };
