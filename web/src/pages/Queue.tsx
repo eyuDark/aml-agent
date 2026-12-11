@@ -24,6 +24,7 @@ export default function QueuePage() {
   const [rule, setRule] = useState('');
   const [severity, setSeverity] = useState('');
   const [needsOfficerOnly, setNeedsOfficerOnly] = useState(false);
+  const [search, setSearch] = useState('');
   const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null);
   const [focusedIndex, setFocusedIndex] = useState(0);
   const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
@@ -53,7 +54,12 @@ export default function QueuePage() {
 
   // human_review is a disposition, not an AlertStatus, so the API has no query param for it —
   // filter the already-fetched page client-side instead of sending it to the server.
-  const visibleAlerts = needsOfficerOnly ? (alerts ?? []).filter((a) => a.disposition === 'human_review') : (alerts ?? []);
+  const q = search.trim().toLowerCase();
+  const visibleAlerts = (alerts ?? []).filter(
+    (a) =>
+      (!needsOfficerOnly || a.disposition === 'human_review') &&
+      (!q || [a.customerId, a.customerName, a.id, a.caseId ?? '', a.ruleId, a.summary].some((f) => f.toLowerCase().includes(q))),
+  );
 
   function onTableKeyDown(e: React.KeyboardEvent) {
     if (visibleAlerts.length === 0) return;
@@ -92,6 +98,16 @@ export default function QueuePage() {
         </p>
       )}
       <div className="filters">
+        <label className="field-label">
+          Search
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="cus_046, name, alert or case id…"
+            aria-label="Search alerts by customer, alert, case, rule or summary"
+          />
+        </label>
         <fieldset>
           <legend>Status</legend>
           {STATUS_OPTIONS.map((s) => (
