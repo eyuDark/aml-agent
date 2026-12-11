@@ -17,12 +17,17 @@ import type { Worker } from '../queue.js';
 
 const caseLog = logger('case');
 
+const TYPOLOGY_RULES = new Set(['structuring', 'rapid_pass_through']);
+
 export interface DecideInput {
   /** mule_network never auto-clears and never merely waits on a human: it always escalates with a
    *  SAR draft (HANDOFF §1: AI cannot change this). */
   hasMuleNetworkAlert: boolean;
   /** potential_sanctions_match always goes to a human; AI/policy can never clear it. */
   hasSanctionsAlert: boolean;
+  /** structuring / rapid_pass_through: known laundering typologies — always escalate with a SAR;
+   *  the AI writes the narrative but cannot downgrade the outcome (it varied run to run). */
+  hasTypologyAlert?: boolean;
   validation: { ok: true; analysis: AiAnalysis } | { ok: false; reason: string; analysis?: AiAnalysis };
   payroll: { met: boolean };
 }
@@ -39,6 +44,9 @@ export function decide(input: DecideInput): Disposition {
   }
   if (input.hasSanctionsAlert) {
     return { kind: 'human_review', reason: 'sanctions_always_human' };
+  }
+  if (input.hasTypologyAlert) {
+    return { kind: 'escalated', reason: 'typology_rule_always_escalate', wantsSar: input.validation.ok };
   }
   if (!input.validation.ok) {
     // No valid analysis to draft a SAR from; a human reviews the rejected output.
@@ -163,7 +171,8 @@ export function makeInvestigateWorker(investigator: Investigator): Worker {
           })
         : { met: false, version: 'payroll@1', reasons: ['customer not found'], evidence: {} };
 
-      const decision = decide({ hasMuleNetworkAlert, hasSanctionsAlert, validation, payroll: { met: payroll.met } });
+      const hasTypologyAlert = alertRows.some((r) => TYPOLOGY_RULES.has(r.rule_version_id.split('@')[0]!));
+      const decision = decide({ hasMuleNetworkAlert, hasSanctionsAlert, hasTypologyAlert, validation, payroll: { met: payroll.met } });
 
       let sarDraft: string | null = null;
       let sarFailed = false;

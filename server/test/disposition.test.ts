@@ -170,6 +170,19 @@ describe('decide', () => {
     expect(d.kind).toBe('auto_cleared');
   });
 
+  it('structuring / pass-through always escalate with SAR, even when the AI says needs_info or clear', () => {
+    for (const recommendation of ['needs_info', 'clear'] as const) {
+      const d = decide({
+        hasMuleNetworkAlert: false,
+        hasSanctionsAlert: false,
+        hasTypologyAlert: true,
+        validation: { ok: true, analysis: { narrative: 'n', riskFactors: [], mitigatingFactors: [], recommendation, confidenceNote: '' } },
+        payroll: { met: true },
+      });
+      expect(d).toEqual({ kind: 'escalated', reason: 'typology_rule_always_escalate', wantsSar: true });
+    }
+  });
+
   it('invalid AI output -> escalated', () => {
     const d = decide({ hasMuleNetworkAlert: false, hasSanctionsAlert: false, validation: { ok: false, reason: 'bad shape' }, payroll: { met: true } });
     expect(d.kind).toBe('escalated');
