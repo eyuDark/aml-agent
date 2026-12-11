@@ -16,21 +16,23 @@ import { loadActiveRuleConfigs } from '../src/db/repo.js';
 // produced by the screen worker (DB/provider lookups), not evaluateAll.
 const ENGINE_RULE_IDS = new Set(['structuring', 'velocity_spike', 'rapid_pass_through']);
 
-function parseArgs(argv: string[]): { mode: 'instant' | 'paced'; rate?: number; ai: 'fake' | 'gemini' } {
+function parseArgs(argv: string[]): { mode: 'instant' | 'paced'; rate?: number; ai: 'fake' | 'gemini'; bulk: boolean } {
   let mode: 'instant' | 'paced' = 'instant';
   let rate: number | undefined;
   let ai: 'fake' | 'gemini' = 'gemini';
+  let bulk = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--mode') mode = argv[++i] as 'instant' | 'paced';
     else if (argv[i] === '--rate') rate = Number(argv[++i]);
     else if (argv[i] === '--ai') ai = argv[++i] === 'fake' ? 'fake' : 'gemini';
+    else if (argv[i] === '--bulk') bulk = true;
   }
-  return { mode, rate, ai };
+  return { mode, rate, ai, bulk };
 }
 
 // --ai fake: the Gemini free tier (~20 requests/day/model) can't investigate a whole replay, so the
 // bulk history uses the deterministic FakeInvestigator; real Gemini runs on live events and re-runs.
-const { mode, rate, ai } = parseArgs(process.argv.slice(2));
+const { mode, rate, ai, bulk } = parseArgs(process.argv.slice(2));
 
 if (!env.DATABASE_URL && hasLiveLock()) {
   console.error('Refusing to replay: .data/server.lock names a running server (PGlite is single-process). Stop it first.');
@@ -61,7 +63,14 @@ if (done > 0) {
 }
 console.log(`Replaying ${ds.transactions.length} transactions (${mode} mode)...`);
 const started = performance.now();
-await replayTransactions(db, queue, ds.transactions, { mode, ratePerSec: rate });
+if (bulk) {
+  const existing = (await db.query<{ n: number }>('SELECT count(*)::int AS n FROM transactions'))[0]?.n ?? 0;
+  if (existing > 0) {
+    console.error('--bulk needs an empty transactions table (run scripts/reset-db.ts first).');
+    process.exit(1);
+  }
+}
+await replayTransactions(db, queue, ds.transactions, { mode, ratePerSec: rate, bulk });
 await queue.drain();
 const ms = Math.round(performance.now() - started);
 

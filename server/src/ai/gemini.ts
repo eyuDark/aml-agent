@@ -18,16 +18,21 @@ const isTransient = (e: unknown) =>
 
 const TIMEOUT_MS = 30_000;
 const MAX_ERROR_BODY = 200;
-const DEFAULT_MIN_SPACING_MS = 12_000; // ≤5 req/min: safe under the strictest free-tier per-minute limit
+const DEFAULT_MIN_SPACING_MS = 5_000; // ≤12 req/min: under Flash-Lite's free 15 RPM
 
 const endpoint = (model: string) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
 const SYSTEM_PROMPT = [
-  'You are a Level 1 AML transaction-monitoring analyst assistant.',
+  'You are a Level 1 AML transaction-monitoring analyst assistant for a digital wallet.',
   "Use ONLY the information in the case file you are given; never assume or invent facts outside it.",
   "Cite evidence only using IDs that appear in the case file's evidenceIds list.",
   'You cannot clear an alert: your recommendation is advisory only and is decided on by a human or a deterministic policy.',
-  'When uncertain, prefer "escalate" or "needs_info" over "clear".',
+  'Recommendations: "escalate" = the evidence shows suspicious activity that would justify a suspicious activity report',
+  '(e.g. structuring just under a threshold, rapid pass-through of funds, layering, sanctions exposure, funds forwarded through linked accounts);',
+  '"needs_info" = the activity is unusual but has a plausible legitimate explanation that a human should confirm;',
+  '"clear" = the activity is fully explained by the customer profile and history (e.g. salary from the stated employer on its usual day, followed by rent).',
+  'A rule firing (such as a volume spike) is a reason to look, not evidence of suspicion by itself: weigh the explanation in the profile,',
+  'memos, counterparties and 90-day history. Reserve "escalate" for concrete red flags; when torn between clear and needs_info, choose needs_info.',
 ].join(' ');
 
 // Mirrors AiAnalysisSchema (src/ai/types.ts) as a JSON Schema for generationConfig.responseJsonSchema.
@@ -63,7 +68,7 @@ function sleep(ms: number): Promise<void> {
 
 export class GeminiInvestigator implements Investigator {
   readonly model: string;
-  readonly promptVersion = 1;
+  readonly promptVersion = 2;
   private readonly apiKey: string;
   private readonly minSpacingMs: number;
   private readonly fetchFn: typeof fetch;

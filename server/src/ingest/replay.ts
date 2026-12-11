@@ -5,6 +5,7 @@ import type { JobQueue } from '../pipeline/queue.js';
 import type { Transaction } from '../domain/types.js';
 import type { IngestEvent } from './types.js';
 import { ingest } from './ingest.js';
+import { insertTransactions } from '../db/repo.js';
 
 export function toIngestEvent(tx: Transaction): IngestEvent {
   return {
@@ -30,6 +31,8 @@ export interface ReplayOptions {
   /** paced mode only; default 5/s. */
   ratePerSec?: number;
   onProgress?: (done: number, total: number) => void;
+  /** instant mode on an EMPTY transactions table: bulk-insert instead of per-row ingest(). */
+  bulk?: boolean;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -44,10 +47,17 @@ export async function replayTransactions(db: Db, queue: JobQueue, txs: Transacti
     // once against their full stored history (one detect == incremental detects: dedupe keys
     // are anchored on transaction IDs, not on when the job ran).
     const lastTxByCustomer = new Map<string, string>();
-    for (const [i, tx] of sorted.entries()) {
-      await ingest(db, queue, toIngestEvent(tx), { enqueueDetect: false });
-      lastTxByCustomer.set(tx.customerId, tx.id);
-      opts.onProgress?.(i + 1, sorted.length);
+    if (opts.bulk) {
+      // Fresh DB only: multi-row inserts (a few round trips instead of one per transaction) for a
+      // remote database. Equivalent to ingest() here — every row is new and already 'complete'.
+      for (let i = 0; i < sorted.length; i += 500) await insertTransactions(db, sorted.slice(i, i + 500));
+      for (const tx of sorted) lastTxByCustomer.set(tx.customerId, tx.id);
+    } else {
+      for (const [i, tx] of sorted.entries()) {
+        await ingest(db, queue, toIngestEvent(tx), { enqueueDetect: false });
+        lastTxByCustomer.set(tx.customerId, tx.id);
+        opts.onProgress?.(i + 1, sorted.length);
+      }
     }
     for (const [customerId, lastTxId] of lastTxByCustomer) {
       await queue.enqueue('detect', { customerId }, { key: `detect:replay:${customerId}:${lastTxId}` });
