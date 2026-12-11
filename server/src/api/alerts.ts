@@ -295,6 +295,20 @@ export function createAlertsRouter(db: Db, queue: JobQueue): Router {
     const alertId = req.params.id!;
     const exists = await db.query('SELECT 1 FROM alerts WHERE id = $1', [alertId]);
     if (exists.length === 0) return res.status(404).json({ error: 'alert not found' } satisfies ApiError);
+    // Same rule as the worker's awaitingHuman(): only undecided cases, or cases waiting for an officer
+    // that nobody has acted on, are re-investigated. Say so instead of queueing a job that no-ops.
+    const [c] = await db.query<{ disposition: string; acted: boolean }>(
+      `SELECT c.disposition,
+              EXISTS (SELECT 1 FROM case_alerts x JOIN alerts a ON a.id = x.alert_id
+                      WHERE x.case_id = c.id AND a.status NOT IN ('open', 'investigating')) AS acted
+       FROM case_alerts ca JOIN cases c ON c.id = ca.case_id WHERE ca.alert_id = $1`,
+      [alertId],
+    );
+    if (c && !(c.disposition === 'pending' || (c.disposition === 'human_review' && !c.acted))) {
+      return res.status(409).json({
+        error: `case already decided (${c.disposition.replace('_', ' ')}); re-run applies to cases waiting for an officer`,
+      } satisfies ApiError);
+    }
     await db.query(
       `INSERT INTO audit_events (entity, entity_id, actor, action, details) VALUES ('alert', $1, 'officer', 'recheck_requested', $2)`,
       [alertId, JSON.stringify({})],

@@ -206,8 +206,10 @@ export default function CasePage({ id }: { id: string }) {
     api
       .investigate(id)
       .then(() => {
-        setStatusMessage('Investigation re-run.');
-        load();
+        setStatusMessage('Re-investigation queued — the new Gemini analysis appears in ~15 seconds.');
+        // The worker runs in the background; refresh twice so the new analysis shows up on its own.
+        setTimeout(load, 12_000);
+        setTimeout(load, 25_000);
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setBusy(false));
@@ -260,6 +262,11 @@ export default function CasePage({ id }: { id: string }) {
   if (!data) return <p>Loading…</p>;
 
   const { alert, customer, case: theCase, transactions, analysis, screening, timeline } = data;
+  // Mirrors the API rule: undecided cases, or officer-review cases no one has acted on yet.
+  const canRerun =
+    !theCase ||
+    theCase.disposition === 'pending' ||
+    (theCase.disposition === 'human_review' && theCase.alerts.every((a) => a.status === 'open' || a.status === 'investigating'));
   const sla = formatSla(alert.slaDueAt);
   const otherAlerts = theCase?.alerts.filter((a) => a.id !== id) ?? [];
 
@@ -539,9 +546,16 @@ export default function CasePage({ id }: { id: string }) {
               </>
             )}
             <div className="button-row">
-              <button type="button" className="btn-secondary" onClick={runInvestigate} disabled={busy}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={runInvestigate}
+                disabled={busy || !canRerun}
+                title={canRerun ? 'Ask the agent to re-investigate this case with current data' : 'This case is already decided; re-run applies to cases waiting for an officer'}
+              >
                 Re-run investigation
               </button>
+              {!canRerun && <span className="muted">Case already decided — re-run applies to cases waiting for an officer.</span>}
             </div>
           </section>
 
